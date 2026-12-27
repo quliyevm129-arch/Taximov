@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#ffc400">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" defer></script>
@@ -13,7 +14,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
   :root{color-scheme:light;--taxi:#ffc400;--ink:#14213d;--bg:#f4f5f8;--card:#fff;--line:#e3e7ee;--soft:#626c84;--ok:#0b7a4b;--bad:#b42318}
-  @media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#eef1f6;--bg:#0e1424;--card:#182139;--line:#303b58;--soft:#a7b1c8}}
+  @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--ink:#eef1f6;--bg:#0e1424;--card:#182139;--line:#303b58;--soft:#a7b1c8}}
+  :root[data-theme=dark]{color-scheme:dark;--ink:#eef1f6;--bg:#0e1424;--card:#182139;--line:#303b58;--soft:#a7b1c8}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans',system-ui,sans-serif;line-height:1.45}
   header{position:fixed;inset:0 0 auto;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 16px 0;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;z-index:1400}
@@ -33,7 +35,8 @@
   .list button,#recent button{justify-content:flex-start;text-align:left;background:none;color:var(--ink);font-weight:400;border-bottom:1px solid var(--line);border-radius:0;margin:0}
   svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
   h1 svg{width:28px;height:28px;stroke:none;fill:var(--ink)}
-  #menuBtn{width:44px;height:44px;margin:0;padding:0;background:none;color:var(--ink)}
+  #menuBtn{width:52px;height:52px;margin:0 -8px 0 0;padding:0;background:none;color:var(--ink)}
+  #menuBtn svg{width:32px;height:32px;stroke-width:2.4}
   #menu{position:fixed;top:calc(56px + env(safe-area-inset-top));right:0;bottom:0;width:min(320px,100%);overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:12px 16px 32px;z-index:1500}
   #menu .go{display:block;margin-top:10px;text-align:center}
   #tabs{display:block}
@@ -50,6 +53,12 @@
   #sheet::before{content:"";width:40px;height:5px;border-radius:3px;background:var(--line)}
   #panel section{border:0;padding:0;margin:0}
   #panel h2{margin:0;font-size:20px}
+  @media(max-width:799px){
+    body.taxi #map{height:calc(30vh + 20px);height:calc(30dvh + 20px)}
+    #panel,#panel:has(#results:not([hidden])){top:calc(56px + 30vh + env(safe-area-inset-top));top:calc(56px + 30dvh + env(safe-area-inset-top));max-height:none}
+    #panel.min,#panel.min:has(#results:not([hidden])){top:auto;max-height:96px}
+    body.taxi #app:has(#panel.min) #map{height:calc(100% - 140px)}
+  }
   @media(min-width:800px){#panel{top:calc(72px + env(safe-area-inset-top));left:16px;right:auto;bottom:16px;width:420px;max-height:none;border-radius:20px}#panel:has(#results){max-height:none}body.taxi #map{left:452px;width:calc(100% - 452px);height:calc(100% - 56px)}#sheet{display:none}}
   .route{border-left:3px solid var(--taxi);padding-left:12px;margin-top:8px}
   .stop{display:flex;gap:8px}.stop button{width:52px}
@@ -85,31 +94,57 @@
   #pmap{flex:1;margin-top:8px}#pickList{max-height:30vh;overflow:auto}
   #pin{position:absolute;left:50%;top:50%;z-index:1000;transform:translate(-50%,-100%);color:var(--bad)}
   #pin svg{width:42px;height:42px;fill:currentColor;stroke:#fff}
+  #splash{position:fixed;inset:0;z-index:3000;background:var(--taxi);color:#14213d;display:grid;place-content:center;font-size:36px;font-weight:800;animation:gone .4s .7s forwards}
+  @keyframes gone{to{opacity:0;visibility:hidden}}
+  .hero{text-align:center;margin-bottom:8px}.hero img{width:84px;border-radius:22px}.hero b{display:block;font-size:26px}
+  .seg{display:flex;gap:4px;background:var(--bg);border-radius:14px;padding:4px}.seg button{margin:0;background:none;color:var(--soft)}.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px #0002}
+  .route{border:0;padding:0;position:relative;padding-right:52px}
+  .route input{padding-left:38px}
+  .dot{position:relative}.dot::before{content:"";position:absolute;left:15px;top:29px;width:12px;height:12px;border-radius:50%;background:#d93025}
+  .dot.start::before{background:#188038;box-shadow:0 0 0 0 #188038}
+  .dot.start::after{content:"";position:absolute;left:20px;top:43px;height:24px;border-left:2px dashed var(--soft)}
+  #swap{position:absolute;right:0;top:42px;width:44px;height:44px;margin:0;padding:0;font-size:22px}
+  .list button{display:block;padding:10px 8px}.list button b{display:block;font-size:15px}.list button b::before{content:"⌖ ";color:var(--soft)}
+  .skel{height:86px;margin-top:14px;border-radius:16px;background:linear-gradient(90deg,var(--line) 25%,var(--bg) 50%,var(--line) 75%) 0 0/200% 100%;animation:shine 1.2s linear infinite}
+  @keyframes shine{to{background-position:-200% 0}}
+  #panel{transition:top .3s,max-height .3s}
+  #menu{animation:slide .25s ease-out}
+  @keyframes slide{from{transform:translateX(100%)}}
+  #tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom));z-index:1300}
+  #tabs button,#tabs button.alt{margin:0;background:none;color:var(--soft);font-size:13px;padding:10px 4px}
+  #tabs button.alt{color:var(--ink);box-shadow:inset 0 3px var(--taxi);border-radius:0}
+  body.in main{padding-bottom:90px}body.in.taxi main{padding:0}
+  body.in #panel{bottom:calc(58px + env(safe-area-inset-bottom))}
+  @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}}
   [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <header><h1><svg viewBox="0 0 20 20"><path d="M0 0h10v10H0zM10 10h10v10H10z"/></svg>Taximov</h1><button id="menuBtn" aria-label="Menyu"></button></header>
 <aside id="menu" hidden>
-  <nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabReviews" class="plain">Rəylər</button><button id="tabAdmin" class="plain">Admin panel</button></nav>
   <details id="history"><summary>Gediş tarixçəsi</summary><div id="recent"></div></details>
   <select id="lang" aria-label="Dil"><option value="az">Azərbaycanca</option><option value="tr">Türkçe</option><option value="en">English</option></select>
   <button type="button" id="privacyOpen" class="plain">Məxfilik siyasəti</button>
   <a id="invite" class="go" target="_blank" rel="noopener">Dostunu dəvət et (WhatsApp)</a>
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
-  <small>Versiya 16</small>
+  <select id="theme" aria-label="Görünüş"><option value="">Avtomatik rejim</option><option value="light">Gündüz rejimi</option><option value="dark">Gecə rejimi</option></select>
+  <small>Versiya 18</small>
 </aside>
+<nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabReviews" class="plain">Rəylər</button><button id="tabAdmin" class="plain">Admin</button><button id="tabProfile" class="plain">Profil</button></nav>
+<div id="splash">Taximov</div>
 <main>
   <p id="nojs">Skript işə düşməyib. Səhifəni serverdən açın.</p>
   <p id="msg" role="status"></p>
   <p id="notice" hidden></p>
   <section id="auth">
+    <div class="hero"><img src="icon-192.png" alt=""><b>Taximov</b><small>Taksiyə minməzdən əvvəl qiyməti bilin</small></div>
+    <div class="seg"><button type="button" id="modeLogin" class="on">Daxil ol</button><button type="button" id="modeSignup">Qeydiyyat</button></div>
     <input id="phone" type="tel" placeholder="Telefon nömrəsi" autocomplete="username">
     <input id="password" type="password" placeholder="Şifrə (ən azı 8 simvol)" autocomplete="current-password">
     <button type="button" id="toggle" class="plain">Şifrəni göstər</button>
-    <label><input type="checkbox" id="consent"><span>Məxfilik siyasətini oxudum və razıyam</span></label>
-    <div class="row"><button id="login">Daxil ol</button><button id="signup" class="alt">Qeydiyyatdan keç</button></div>
+    <label id="consentRow" hidden><input type="checkbox" id="consent"><span>Məxfilik siyasətini oxudum və razıyam</span></label>
+    <div class="row"><button id="login" class="alt">Daxil ol</button><button id="signup" class="alt" hidden>Qeydiyyatdan keç</button></div>
   </section>
 
   <div id="app" hidden>
@@ -119,9 +154,10 @@
       <section>
         <h2>Hara gedirsiniz?</h2>
         <div class="route">
-          <input id="from" placeholder="Haradan?" autocomplete="off">
+          <div class="dot start"><input id="from" placeholder="Haradan?" autocomplete="off"></div>
           <div class="list" id="fromList"></div>
           <div id="stops"></div>
+          <button type="button" id="swap" class="plain" aria-label="Yerləri dəyiş">⇅</button>
         </div>
         <div class="chips">
           <button type="button" id="locate" class="plain">Mövqeyim</button>
@@ -199,6 +235,9 @@ const DICT = { // Azərbaycan: [Türk, İngilis]
 let lang = 'az';
 try { lang = localStorage.getItem('taximovLang') || 'az'; } catch {}
 for (const [az, ...other] of [
+  ['Taksiyə minməzdən əvvəl qiyməti bilin','Taksiye binmeden fiyatı öğrenin','Know the fare before you ride'], ['Qeydiyyat','Kayıt','Sign up'], ['Profil','Profil','Profile'],
+  ['Avtomatik rejim','Otomatik mod','Auto theme'], ['Gündüz rejimi','Gündüz modu','Light theme'], ['Gecə rejimi','Gece modu','Dark theme'],
+  ['Hələ gediş yoxdur.','Henüz yolculuk yok.','No trips yet.'], ['Hələ rəy yazmamısınız.','Henüz yorum yazmadınız.','You have not written a review yet.'],
   ['Hara gedirsiniz?','Nereye gidiyorsunuz?','Where are you going?'], ['Ən ucuz təxmin','En ucuz tahmin','Lowest estimate'],
   ['Server oyanır, təxminən 1 dəqiqə gözləyin…','Sunucu uyanıyor, yaklaşık 1 dakika bekleyin…','Server is waking up, please wait about a minute…'],
   ['Serverə qoşulmaq olmadı. İnterneti yoxlayın.','Sunucuya bağlanılamadı. İnterneti kontrol edin.','Could not reach the server. Check your connection.'],
@@ -338,7 +377,9 @@ function autocomplete(input, list, choose) {
         if (id !== latest || !input.value) return;
         if (!places.length) say('Ünvan tapılmadı. Başqa cür yazın.', 'error');
         list.replaceChildren(...places.map(place => {
-          const button = el('button', place.name);
+          const button = el('button');
+          const [title, ...area] = place.name.split(', ');
+          button.append(el('b', title), el('small', area.join(', ')));
           button.onclick = () => { choose(place); input.value = place.name; list.replaceChildren(); if (input.id !== 'pickSearch') showMap(); };
           return button;
         }));
@@ -353,7 +394,10 @@ function renderStops() {
     input.placeholder = picked.to.length > 1 ? `${t('Haraya?')} (${i + 1})` : t('Haraya?');
     input.value = place?.name || '';
     autocomplete(input, list, value => { picked.to[i] = value; });
-    row.append(input);
+    const dot = el('div', undefined, 'dot');
+    dot.style && (dot.style.flex = '1');
+    dot.append(input);
+    row.append(dot);
     if (i > 0) {
       const remove = el('button', '×', 'plain');
       remove.onclick = () => { picked.to.splice(i, 1); clearResults(); renderStops(); showMap(); };
@@ -392,6 +436,7 @@ function saveTrip(from, stops) {
   showRecent();
 }
 function showRecent() {
+  if (!trips().length) return $('recent').replaceChildren(el('small', 'Hələ gediş yoxdur.'));
   $('recent').replaceChildren(...trips().map(trip => {
     const button = el('button', trip.name);
     button.onclick = () => {
@@ -449,10 +494,13 @@ onClick('compare', async () => {
   clearResults();
   if (!from || stops.some(p => !p)) return say('Bütün ünvanları siyahıdan seçin.', 'error');
   const coord = p => ({ lat: p.lat, lon: p.lon });
-  const data = await api('/api/compare', {
+  $('results').hidden = false;
+  $('results').replaceChildren(...[1, 2, 3].map(() => el('div', undefined, 'skel')));
+  const request = api('/api/compare', {
     startCoord: coord(from), endCoord: coord(stops.at(-1)), waypoints: stops.slice(0, -1).map(coord),
     pickupName: from.name, dropoffName: stops.at(-1).name
   });
+  const data = await request.catch(err => { clearResults(); throw err; });
   if (mine !== session) return;
   showMap();
   saveTrip(from, stops);
@@ -695,6 +743,7 @@ onClick('send', async () => {
 });
 async function showMine() {
   const mine = await api('/api/feedback');
+  if (!mine.length) return $('myReviews').replaceChildren(el('small', 'Hələ rəy yazmamısınız.'));
   $('myReviews').replaceChildren(...mine.map(r => {
     const item = el('div');
     item.append(el('p', `${'★'.repeat(r.stars || 0)} ${r.text}`));
@@ -722,6 +771,7 @@ function showReviews() {
     button.onclick = () => { filter = n; showReviews(); };
     return button;
   }));
+  if (!reviews.length) return $('reviewList').replaceChildren(el('small', 'Hələ rəy yoxdur.'));
   $('reviewList').replaceChildren(...[5, 4, 3, 2, 1, 0].filter(n => !filter || n === filter).flatMap(n => {
     const group = reviews.filter(r => (r.stars || 0) === n);
     if (!group.length) return [];
@@ -779,7 +829,7 @@ $('menuBtn').onclick = () => { $('menu').hidden = !$('menu').hidden; };
 $('menu').onclick = e => { if (e.target.closest('button, a')) $('menu').hidden = true; };
 $('lang').value = lang;
 $('lang').onchange = () => { store.set('taximovLang', $('lang').value); location.reload(); };
-document.querySelectorAll?.('header, button, summary, small, input, textarea, h2, span, a').forEach(node => {
+document.querySelectorAll?.('header, button, summary, small, input, textarea, h2, span, a, option').forEach(node => {
   if (node.placeholder) node.placeholder = t(node.placeholder);
   for (const child of node.childNodes) if (child.nodeType === 3) child.textContent = t(child.textContent.trim()) === child.textContent.trim() ? child.textContent : t(child.textContent.trim());
 });
@@ -812,7 +862,27 @@ $('toggle').onclick = () => {
   $('password').type = hidden ? 'text' : 'password';
   $('toggle').textContent = t(hidden ? 'Şifrəni gizlət' : 'Şifrəni göstər');
 };
-for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === 'Enter') $('login').click(); };
+let authMode = 'login';
+function setMode(mode) {
+  authMode = mode;
+  $('login').hidden = mode !== 'login';
+  $('signup').hidden = $('consentRow').hidden = mode !== 'signup';
+  $('modeLogin').className = mode === 'login' ? 'on' : '';
+  $('modeSignup').className = mode === 'signup' ? 'on' : '';
+}
+$('modeLogin').onclick = () => setMode('login');
+$('modeSignup').onclick = () => setMode('signup');
+for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === 'Enter') $(authMode).click(); };
+$('tabProfile').onclick = () => { $('menu').hidden = !$('menu').hidden; };
+$('swap').onclick = () => {
+  const last = picked.to.length - 1;
+  [picked.from, picked.to[last]] = [picked.to[last], picked.from];
+  $('from').value = picked.from?.name || '';
+  clearResults(); renderStops(); showMap();
+};
+function applyTheme(theme) { document.documentElement?.setAttribute('data-theme', theme); $('theme').value = theme; }
+applyTheme(store.get('taximovTheme'));
+$('theme').onchange = () => { store.set('taximovTheme', $('theme').value); applyTheme($('theme').value); };
 autocomplete($('from'), $('fromList'), value => { picked.from = value; });
 
 $('nojs').remove();
@@ -845,3 +915,4 @@ if (store.get('taximovToken')) showApp(); else renderStops();
 </script>
 </body>
 </html>
+  

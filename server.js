@@ -153,7 +153,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 16, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 18, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -491,7 +491,7 @@ app.use('/api', (req, res) => {
 });
 
 // users.json və server.js brauzerdən açılmasın
-app.use((req, res, next) => ['/', '/index.html', '/manifest.json', '/icon.svg', '/sw.js'].includes(req.path) ? next() : res.sendStatus(404));
+app.use((req, res, next) => ['/', '/index.html', '/manifest.json', '/icon.svg', '/sw.js', '/icon-192.png', '/icon-512.png'].includes(req.path) ? next() : res.sendStatus(404));
 app.use(express.static(__dirname, { setHeaders: res => res.set('Cache-Control', 'no-cache') }));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
