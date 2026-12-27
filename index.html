@@ -59,7 +59,7 @@
   #pmap{flex:1}
   #pin{position:absolute;left:50%;top:45%;z-index:1000;transform:translate(-50%,-100%);font-size:36px}
   .bar{height:12px;background:var(--taxi);border-radius:6px;min-width:2px}
-  #lang{width:auto;float:right;padding:6px}
+  #lang{width:auto;float:right;padding:8px;border:2px solid #14213d;border-radius:8px;background:#fff;color:#14213d;font:600 15px sans-serif}
   #sheet{display:none}
   @media(max-width:799px){#map{height:50vh;border-radius:0}#map.small{height:22vh}#sheet{display:block;margin:-6px 0 8px}}
   nav{display:flex;gap:8px;max-width:1000px;margin:auto;padding:12px 12px 0}
@@ -126,6 +126,7 @@
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
+  <small>Versiya 9</small>
 </main>
 <div id="picker" hidden><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
