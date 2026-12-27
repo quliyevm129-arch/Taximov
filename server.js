@@ -140,7 +140,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 11, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 12, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -208,7 +208,8 @@ const done = (res, task, message) => task
 
 app.delete('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
   const phone = cleanPhone(req.body?.phone);
-  done(res, updateUsers(users => users.filter(u => u.phone !== phone)), 'İstifadəçi silindi.');
+  done(res, updateUsers(users => users.filter(u => u.phone !== phone))
+    .then(() => notify(`Admin hesabı sildi: ${phone}`)), 'İstifadəçi silindi.');
 });
 
 app.patch('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
@@ -219,7 +220,11 @@ app.patch('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
     ...u,
     ...(password !== undefined && { password: hashPassword(String(password)) }),
     ...(typeof blocked === 'boolean' && { blocked })
-  })), 'Dəyişiklik yadda saxlanıldı.');
+  })).then(() => {
+    // Şifrənin özü heç vaxt göndərilmir
+    if (password !== undefined) notify(`Şifrə dəyişdirildi: ${phone}`);
+    if (typeof blocked === 'boolean') notify(`${blocked ? 'Hesab bloklandı' : 'Blok götürüldü'}: ${phone}`);
+  }), 'Dəyişiklik yadda saxlanıldı.');
 });
 
 app.delete('/api/account', requireLogin, async (req, res) => {
@@ -227,7 +232,8 @@ app.delete('/api/account', requireLogin, async (req, res) => {
   if (!user || !checkPassword(String(req.body?.password || ''), user.password)) {
     return res.status(400).json({ error: 'Şifrə yanlışdır.' });
   }
-  done(res, updateUsers(users => users.filter(u => u.phone !== user.phone)), 'Hesabınız silindi.');
+  done(res, updateUsers(users => users.filter(u => u.phone !== user.phone))
+    .then(() => notify(`İstifadəçi öz hesabını sildi: ${user.phone}`)), 'Hesabınız silindi.');
 });
 
 /* ---------- Tarif və elan ---------- */
@@ -422,4 +428,3 @@ app.use(express.static(__dirname, { setHeaders: res => res.set('Cache-Control', 
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 app.listen(PORT, () => console.log(`Server uğurla işləyir: http://localhost:${PORT}`));
-
