@@ -1,0 +1,8 @@
+{
+  "appId": "com.taximov.app",
+  "appName": "Taximov",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

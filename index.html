@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffc400">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" defer></script>
+<title>Taximov</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root{color-scheme:light;--taxi:#ffc400;--ink:#14213d;--bg:#eef1f6;--card:#fff;--line:#d5dbe7;--soft:#55607a;--ok:#0b7a4b;--bad:#b42318}
+  @media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#eef1f6;--bg:#0f172a;--card:#1b2540;--line:#35415f;--soft:#aab4ca}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans',system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+  header{background:var(--taxi);color:#14213d;padding:calc(12px + env(safe-area-inset-top)) 16px 0}
+  header::after{content:"";display:block;height:12px;margin:10px -16px 0;background:repeating-conic-gradient(#14213d 0 25%,#ffc400 0 50%) 0 0/12px 12px}
+  h1{margin:0;font-size:28px;font-weight:800}
+  main{max-width:1000px;margin:auto;padding:12px}
+  section,details{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+  input,button{width:100%;font:inherit;padding:13px;border-radius:10px;margin-top:8px}
+  input{border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  button{border:0;background:#14213d;color:#fff;font-weight:600;cursor:pointer}
+  button.alt{background:var(--taxi);color:#14213d}
+  button.plain{background:none;color:var(--ink);border:1px solid var(--line)}
+  button:disabled{opacity:.6}
+  :focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+  .row{display:flex;gap:8px}
+  .list button,#recent button{background:none;color:var(--ink);text-align:left;font-weight:400;border-bottom:1px solid var(--line);border-radius:0;margin:0}
+  #map{height:38vh;min-height:240px;border-radius:14px;margin-bottom:12px;z-index:0}
+  .ride{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;border-top:1px solid var(--line);padding:12px 0}
+  .ride b{font-size:18px}
+  .price{font-size:24px;font-weight:800;white-space:nowrap}
+  .go{grid-column:1/-1;text-align:center;padding:12px;border-radius:10px;background:var(--taxi);color:#14213d;font-weight:600;text-decoration:none}
+  .summary{font-size:22px;font-weight:800;margin:0 0 8px}
+  small{display:block;font-size:13px;color:var(--soft)}
+  summary{cursor:pointer;font-weight:600}
+  #msg{padding:10px;border-radius:10px;color:#fff;background:#14213d;position:sticky;top:env(safe-area-inset-top);z-index:1000}
+  #msg:empty{display:none}
+  #msg.error{background:var(--bad)}
+  #msg.success{background:var(--ok)}
+  .scroll{overflow-x:auto}
+  table{border-collapse:collapse;width:100%;font-size:14px}
+  th,td{border-bottom:1px solid var(--line);padding:6px;text-align:left}
+  pre{font-size:12px}
+  #auth{max-width:440px;margin:24px auto}
+  @media(min-width:800px){#app:not([hidden]){display:grid;grid-template-columns:400px 1fr;gap:12px;align-items:start}#map{height:75vh;position:sticky;top:12px;order:2}}
+  #map{width:100%;border:0}
+  .go{display:block;margin-top:12px}
+  .price{font-size:30px}
+  .route{border-left:4px solid var(--taxi);padding-left:10px}
+  textarea{width:100%;font:inherit;padding:10px;margin-top:8px;border-radius:10px}
+  #notice{background:var(--taxi);color:#14213d;border-radius:10px;padding:10px}
+  td button{padding:6px;margin:2px}
+  #picker{position:fixed;inset:0;z-index:2000;background:var(--bg);display:flex;flex-direction:column;padding:12px}
+  #pmap{flex:1}
+  #pin{position:absolute;left:50%;top:45%;z-index:1000;transform:translate(-50%,-100%);font-size:36px}
+  .bar{height:12px;background:var(--taxi);border-radius:6px;min-width:2px}
+  #lang{width:auto;float:right;padding:6px}
+  #sheet{display:none}
+  @media(max-width:799px){#map{height:50vh;border-radius:0}#map.small{height:22vh}#sheet{display:block;margin:-6px 0 8px}}
+  nav{display:flex;gap:8px;max-width:1000px;margin:auto;padding:12px 12px 0}
+  a.ride{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:8px}
+  a.ride:active,a.ride:hover{border-color:var(--taxi);border-width:2px}
+  .stop{display:flex;gap:8px}
+  .stop button{width:52px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><select id="lang" aria-label="Dil"><option value="az">AZ</option><option value="tr">TR</option><option value="en">EN</option></select><h1>Taximov</h1>İstanbulda taksi ilə hara gedirsiniz?</header>
+<nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabAdmin" class="plain">Admin panel</button></nav>
+<main>
+  <p id="nojs">Skript işə düşməyib. Səhifəni serverdən açın.</p>
+  <p id="msg" role="status"></p>
+  <section id="auth">
+    <input id="phone" type="tel" placeholder="Telefon nömrəsi" autocomplete="username">
+    <input id="password" type="password" placeholder="Şifrə (ən azı 8 simvol)" autocomplete="current-password">
+    <button type="button" id="toggle" class="plain">Şifrəni göstər</button>
+    <div class="row"><button id="login">Daxil ol</button><button id="signup" class="alt">Qeydiyyatdan keç</button></div>
+  </section>
+
+  <p id="notice" hidden></p>
+  <div id="app" hidden>
+    <iframe id="map" title="Google xəritə" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    <div>
+      <button id="sheet" class="plain">▲▼</button>
+      <section>
+        <div class="route">
+        <input id="from" placeholder="Haradan?" autocomplete="off">
+        <div class="list" id="fromList"></div>
+        <div id="stops"></div>
+        </div>
+        <div class="row" id="presets"></div>
+        <button type="button" id="pick" class="plain">Xəritədən seç</button>
+        <div class="row"><button type="button" id="home" class="plain">Ev</button><button type="button" id="work" class="plain">İş</button><button type="button" id="forget" class="plain">Ev/İş sil</button></div>
+        <button type="button" id="add" class="plain">+ Ünvan əlavə et</button>
+        <div class="row">
+          <button type="button" id="locate" class="plain">Mövqeyim</button>
+          <button type="button" id="clear" class="plain">Ünvanları təmizlə</button>
+        </div>
+        <button id="compare" class="alt">Qiyməti göstər</button>
+      </section>
+      <section id="results" hidden></section>
+      <details><summary>Gediş tarixçəsi</summary><div id="recent"></div></details>
+      <details><summary>Rəy bildirin</summary><textarea id="review" maxlength="500"></textarea><button id="send">Göndər</button></details>
+    </div>
+  </div>
+
+  <section id="admin" hidden>
+    <h2>Tarif və elan</h2>
+    <div id="tariff"></div>
+    <textarea id="noticeText" placeholder="İstifadəçilərə elan (boş qala bilər)"></textarea>
+    <button id="saveTariff" class="alt">Tarifi yadda saxla</button>
+    <h2>Statistika və rəylər</h2>
+    <div id="stats"></div>
+    <h2>İstifadəçilər</h2>
+    <input id="filter" type="search" placeholder="Nömrə ilə axtar">
+    <div class="row"><button id="load" class="alt">Yenilə</button><button id="csv" class="plain">Excel üçün yüklə</button></div>
+    <div class="scroll" id="table"></div>
+    <details><summary>Xam JSON</summary><div class="scroll"><pre id="raw"></pre></div></details>
+  </section>
+  <button id="logout" class="plain" hidden>Çıxış</button>
+  <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
+  <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
+</main>
+<div id="picker" hidden><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
+<script>
+// Capacitor APK üçün canlı ünvanla əvəz edin
+const API_BASE = window.location.protocol === 'file:' ? '' : window.location.origin;
+const GOOGLE_KEY = ''; // Maps Embed API açarı (boşdursa açarsız xəritə işləyir)
+const FILE_WARNING = 'Bu səhifə fayl kimi açılıb. npm start yazın və http://localhost:3000 açın.';
+const $ = id => document.getElementById(id);
+let picked = { from: null, to: [null] };
+let session = 0;
+
+const DICT = { // Azərbaycan: [Türk, İngilis]
+  'İstanbulda taksi ilə hara gedirsiniz?': ['İstanbul’da taksiyle nereye gidiyorsunuz?', 'Where are you going in Istanbul?'],
+  'Telefon nömrəsi': ['Telefon numarası', 'Phone number'], 'Şifrə (ən azı 8 simvol)': ['Şifre (en az 8 karakter)', 'Password (min. 8 characters)'],
+  'Şifrəni göstər': ['Şifreyi göster', 'Show password'], 'Daxil ol': ['Giriş yap', 'Log in'], 'Qeydiyyatdan keç': ['Kayıt ol', 'Sign up'],
+  'Haradan?': ['Nereden?', 'From?'], 'Haraya?': ['Nereye?', 'To?'], '+ Ünvan əlavə et': ['+ Adres ekle', '+ Add stop'],
+  'Mövqeyim': ['Konumum', 'My location'], 'Ünvanları təmizlə': ['Adresleri temizle', 'Clear addresses'], 'Qiyməti göstər': ['Fiyatı göster', 'Show price'],
+  'Ev': ['Ev', 'Home'], 'İş': ['İş', 'Work'], 'Ev/İş sil': ['Ev/İş sil', 'Reset Home/Work'], 'Xəritədən seç': ['Haritadan seç', 'Pick on map'],
+  'Bu nöqtəni seç': ['Bu noktayı seç', 'Use this point'], 'Ləğv et': ['İptal', 'Cancel'], 'Gediş tarixçəsi': ['Yolculuk geçmişi', 'Trip history'],
+  'Rəy bildirin': ['Görüş bildirin', 'Feedback'], 'Göndər': ['Gönder', 'Send'], 'Çıxış': ['Çıkış', 'Log out'], 'Hesabı sil': ['Hesabı sil', 'Delete account'],
+  'Təxmini qiymətdir. Körpü, tunel və yol haqları daxil deyil.': ['Tahmini fiyattır. Köprü, tünel ve yol ücretleri dahil değildir.', 'Estimate only. Bridge, tunnel and road tolls are not included.'],
+  'Boğazı keçirsiniz: körpü və ya tunel haqqı qiymətə əlavə olunacaq.': ['Boğaz geçişi: köprü veya tünel ücreti eklenecek.', 'Crossing the Bosphorus: a bridge or tunnel toll will be added.'],
+  'WhatsApp-da paylaş': ['WhatsApp’ta paylaş', 'Share on WhatsApp'], 'Gözləyin…': ['Bekleyin…', 'Please wait…'],
+  'Bütün ünvanları siyahıdan seçin.': ['Tüm adresleri listeden seçin.', 'Pick every address from the list.'],
+  'Daxil edilən nömrə və ya şifrə yanlışdır!': ['Numara veya şifre yanlış!', 'Wrong number or password!'],
+  'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.': ['Bu numara zaten kayıtlı! Lütfen giriş yapın.', 'This number is already registered. Please log in.']
+};
+let lang = 'az';
+try { lang = localStorage.getItem('taximovLang') || 'az'; } catch {}
+const t = text => DICT[text]?.[lang === 'tr' ? 0 : lang === 'en' ? 1 : 9] || text;
+
+const store = {
+  get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
+  set: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
+  del: key => { try { localStorage.removeItem(key); } catch {} }
+};
+function say(text, type = '') { $('msg').textContent = t(text); $('msg').className = type; }
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = t(text);
+  if (cls) node.className = cls;
+  return node;
+}
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  if (location.protocol === 'file:') throw new Error(FILE_WARNING);
+  const headers = { 'Content-Type': 'application/json' };
+  const token = store.get('taximovToken');
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const slow = setTimeout(() => say('Server oyanır, təxminən 1 dəqiqə gözləyin…'), 4000);
+  try {
+    let res;
+    try {
+      res = await fetch(API_BASE + path, { method, headers, body: body && JSON.stringify(body) });
+    } catch { throw new Error('Serverə qoşulmaq olmadı. İnterneti yoxlayın.'); }
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && token) logout();
+    if (!res.ok || data === null || data.error) throw new Error(data?.error || 'Server xətası (' + res.status + ')');
+    if (Array.isArray(data)) data.storage = res.headers?.get('X-Storage');
+    say(data.success ? data.message : '', data.success ? 'success' : '');
+    return data;
+  } finally { clearTimeout(slow); }
+}
+function onClick(id, action) {
+  $(id).onclick = async () => {
+    $(id).disabled = true;
+    say('Gözləyin…');
+    try { await action(); if ($('msg').textContent === t('Gözləyin…')) say(''); }
+    catch (err) { say(err.message, 'error'); }
+    $(id).disabled = false;
+  };
+}
+
+/* ---------- Xəritə və ünvanlar ---------- */
+function showMap() {
+  const points = [picked.from, ...picked.to].filter(Boolean).map(p => `${p.lat},${p.lon}`);
+  let url = 'https://maps.google.com/maps?output=embed&';
+  if (points.length < 2) url += `q=${points[0] || 'Istanbul'}&z=${points.length ? 15 : 11}`;
+  else url += `saddr=${points[0]}&daddr=${points.slice(1).join('+to:')}`;
+  if (GOOGLE_KEY && points.length > 1) {
+    const way = points.slice(1, -1).join('|');
+    url = `https://www.google.com/maps/embed/v1/directions?key=${GOOGLE_KEY}&origin=${points[0]}&destination=${points.at(-1)}` + (way ? `&waypoints=${way}` : '');
+  }
+  $('map').src = url;
+}
+function clearResults() { $('results').replaceChildren(); $('results').hidden = true; }
+function autocomplete(input, list, choose) {
+  let timer, latest = 0;
+  input.oninput = () => {
+    const query = input.value.trim(), id = ++latest;
+    choose(null);
+    clearResults();
+    list.replaceChildren();
+    clearTimeout(timer);
+    if (query.length < 2) return;
+    timer = setTimeout(async () => {
+      try {
+        const places = await api('/api/search?q=' + encodeURIComponent(query));
+        if (id !== latest || !input.value) return;
+        if (!places.length) say('Ünvan tapılmadı. Başqa cür yazın.', 'error');
+        list.replaceChildren(...places.map(place => {
+          const button = el('button', place.name);
+          button.onclick = () => { choose(place); input.value = place.name; list.replaceChildren(); showMap(); };
+          return button;
+        }));
+      } catch (err) { say(err.message, 'error'); }
+    }, 500);
+  };
+}
+function renderStops() {
+  $('stops').replaceChildren(...picked.to.flatMap((place, i) => {
+    const row = el('div', undefined, 'stop');
+    const input = el('input'), list = el('div', undefined, 'list');
+    input.placeholder = picked.to.length > 1 ? `${t('Haraya?')} (${i + 1})` : t('Haraya?');
+    input.value = place?.name || '';
+    autocomplete(input, list, value => { picked.to[i] = value; });
+    row.append(input);
+    if (i > 0) {
+      const remove = el('button', '×', 'plain');
+      remove.onclick = () => { picked.to.splice(i, 1); clearResults(); renderStops(); showMap(); };
+      row.append(remove);
+    }
+    return [row, list];
+  }));
+  $('add').hidden = picked.to.length >= 3;
+}
+function locate(auto) {
+  if (!navigator.geolocation) return auto || say('Brauzer mövqeyi dəstəkləmir.', 'error');
+  const mine = session;
+  navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    if (mine !== session || (auto && $('from').value)) return;
+    const place = { lat: coords.latitude, lon: coords.longitude, name: 'Mövqeyim' };
+    picked.from = place;
+    $('from').value = place.name;
+    clearResults();
+    showMap();
+    try {
+      const res = await fetch(`https://photon.komoot.io/reverse?lat=${place.lat}&lon=${place.lon}`);
+      const p = (await res.json()).features[0].properties;
+      const name = [p.name, p.street, p.housenumber, p.district].filter(Boolean).join(', ');
+      if (name && picked.from === place) $('from').value = place.name = name;
+    } catch {}
+  }, () => auto || say('Mövqe alınmadı. İcazə verin və ya ünvanı yazın.', 'error'),
+  { enableHighAccuracy: true, timeout: 10000 });
+}
+
+/* ---------- Son ünvanlar (hər nömrə üçün ayrıca) ---------- */
+const recentKey = () => 'taximovTrips:' + store.get('taximovPhone');
+function trips() { try { return JSON.parse(store.get(recentKey())) || []; } catch { return []; } }
+function saveTrip(from, stops) {
+  const name = [from, ...stops].map(p => p.name).join(' → ');
+  store.set(recentKey(), JSON.stringify([{ name, from, stops }, ...trips().filter(t => t.name !== name)].slice(0, 10)));
+  showRecent();
+}
+function showRecent() {
+  $('recent').replaceChildren(...trips().map(trip => {
+    const button = el('button', trip.name);
+    button.onclick = () => {
+      picked = { from: trip.from, to: [...trip.stops] };
+      $('from').value = trip.from.name;
+      clearResults(); renderStops(); showMap();
+    };
+    return button;
+  }));
+}
+
+/* ---------- Ev və İş (hər nömrə üçün ayrıca) ---------- */
+function usePlace(kind, label) {
+  const key = `taximov${kind}:${store.get('taximovPhone')}`;
+  let saved = null;
+  try { saved = JSON.parse(store.get(key)); } catch {}
+  const current = picked.to.at(-1);
+  if (saved) {
+    picked.to[picked.to.length - 1] = saved;
+    clearResults(); renderStops(); showMap(); say('');
+  } else if (current) {
+    store.set(key, JSON.stringify(current));
+    say(`${label} ünvanı yadda saxlanıldı.`, 'success');
+  } else say(`Əvvəlcə "Haraya" ünvanını seçin, sonra "${label}" düyməsinə basın.`);
+}
+
+// Boğazın təxmini orta xətti: [enlik, uzunluq]
+const STRAIT = [[40.98, 28.99], [41.02, 28.995], [41.045, 29.035], [41.09, 29.06], [41.17, 29.07], [41.23, 29.11]];
+function inAsia({ lat, lon }) {
+  let i = STRAIT.findIndex(([y]) => y >= lat);
+  if (i <= 0) return lon > STRAIT[i === 0 ? 0 : STRAIT.length - 1][1];
+  const [y1, x1] = STRAIT[i - 1], [y2, x2] = STRAIT[i];
+  return lon > x1 + (x2 - x1) * (lat - y1) / (y2 - y1);
+}
+
+/* ---------- Nəticələr ---------- */
+function appLinks(from, stops) {
+  const point = p => JSON.stringify({ latitude: p.lat, longitude: p.lon, addressLine1: p.name, addressLine2: p.name });
+  const uber = new URLSearchParams({ pickup: point(from) });
+  stops.forEach((p, i) => uber.append(`drop[${i}]`, point(p)));
+  const end = stops.at(-1);
+  const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent || '');
+  const yandex = new URLSearchParams({
+    'start-lat': from.lat, 'start-lon': from.lon, 'end-lat': end.lat, 'end-lon': end.lon, ref: 'taximov',
+    appmetrica_tracking_id: mobile ? '1178268795219780156' : '25395763362139037'
+  });
+  return {
+    uber: 'https://m.uber.com/looking?' + uber,
+    yandex: 'https://3.redirect.appmetrica.yandex.com/route?' + yandex,
+    birtaxi: 'https://www.bitaksi.com/'
+  };
+}
+onClick('compare', async () => {
+  const { from } = picked, stops = [...picked.to], mine = session;
+  clearResults();
+  if (!from || stops.some(p => !p)) return say('Bütün ünvanları siyahıdan seçin.', 'error');
+  const coord = p => ({ lat: p.lat, lon: p.lon });
+  const data = await api('/api/compare', {
+    startCoord: coord(from), endCoord: coord(stops.at(-1)), waypoints: stops.slice(0, -1).map(coord),
+    pickupName: from.name, dropoffName: stops.at(-1).name
+  });
+  if (mine !== session) return;
+  showMap();
+  saveTrip(from, stops);
+  const links = appLinks(from, stops);
+  const text = [from, ...stops].map(p => p.name).join('\n');
+  const cards = Object.entries(data.services).sort((a, b) => a[1].price - b[1].price).map(([key, service]) => {
+    const card = el('a', undefined, 'ride');
+    card.href = links[key];
+    card.target = '_blank';
+    card.rel = 'noopener';
+    card.onclick = () => { api('/api/click', { app: key }).catch(() => {}); navigator.clipboard?.writeText(text).catch(() => {}); };
+    const info = el('div');
+    info.append(el('b', service.name), el('small', service.fee ? `${service.fee} TL xidmət haqqı daxil` : 'Xidmət haqqı məlum deyil'));
+    if (key === 'birtaxi') info.append(el('small', 'Ünvan kopyalanır, tətbiqdə yapışdırın'));
+    if (key === 'yandex' && stops.length > 1) info.append(el('small', 'Yalnız son ünvan ötürülür'));
+    card.append(info, el('div', `${Math.round(service.price)}–${Math.round(service.price * 1.1)} ₺`, 'price'));
+    return card;
+  });
+  $('results').hidden = false;
+  $('results').replaceChildren(
+    el('p', `${data.distanceKm} km, ${data.tripDurationMinutes} dəq`, 'summary'), ...cards,
+    el('small', 'Təxmini qiymətdir. Körpü, tunel və yol haqları daxil deyil.')
+  );
+  const route = [from, ...stops];
+  if (route.some((p, i) => i && inAsia(p) !== inAsia(route[i - 1]))) {
+    $('results').append(el('p', 'Boğazı keçirsiniz: körpü və ya tunel haqqı qiymətə əlavə olunacaq.'));
+  }
+  const share = el('a', 'WhatsApp-da paylaş', 'go');
+  share.href = 'https://wa.me/?text=' + encodeURIComponent(`Taximov: ${route.map(p => p.name).join(' → ')}\n${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)))} ₺-dən`);
+  share.target = '_blank';
+  share.rel = 'noopener';
+  $('results').append(share);
+  const paid = el('input'), verdict = el('small');
+  paid.type = 'number';
+  paid.placeholder = 'Gedişdən sonra: ödədiyiniz məbləğ (₺)';
+  paid.oninput = () => {
+    const expected = Number(data.services.yandex.price) - data.services.yandex.fee;
+    const diff = Math.round(Number(paid.value) - expected);
+    verdict.textContent = paid.value ? `Taksimetr təxmindən ${Math.abs(diff)} ₺ ${diff > 0 ? 'çox' : 'az'}dır (xidmət və yol haqqı nəzərə alınmayıb).` : '';
+  };
+  $('results').append(paid, verdict);
+});
+
+/* ---------- Giriş, admin, çıxış ---------- */
+function resetTrip() {
+  session++;
+  picked = { from: null, to: [null] };
+  $('from').value = '';
+  $('fromList').replaceChildren();
+  $('recent').replaceChildren();
+  clearResults();
+  renderStops();
+}
+function showTab(admin) {
+  $('app').hidden = admin;
+  $('admin').hidden = !admin;
+  $('tabAdmin').className = admin ? 'alt' : 'plain';
+  $('tabTaxi').className = admin ? 'plain' : 'alt';
+}
+function showApp() {
+  resetTrip();
+  $('auth').hidden = true;
+  $('logout').hidden = false;
+  $('tabs').hidden = store.get('taximovRole') !== 'admin';
+  showTab(false);
+  showMap();
+  showRecent();
+  locate(true);
+  loadConfig().catch(() => {});
+  $('deleteAccount').hidden = store.get('taximovRole') === 'admin';
+}
+function logout() {
+  ['taximovToken', 'taximovRole', 'taximovPhone', 'taximovRecent'].forEach(store.del);
+  resetTrip();
+  for (const id of ['app', 'admin', 'tabs', 'logout', 'deleteAccount', 'notice']) $(id).hidden = true;
+  $('auth').hidden = false;
+  $('phone').value = $('password').value = $('raw').textContent = '';
+  $('table').replaceChildren();
+  users = [];
+}
+async function enter(path) {
+  const phone = $('phone').value.trim();
+  const data = await api(path, { phone, password: $('password').value });
+  store.set('taximovToken', data.token);
+  store.set('taximovRole', data.role || '');
+  store.set('taximovPhone', phone.replace(/[\s()-]/g, ''));
+  $('password').value = '';
+  showApp();
+}
+let users = [];
+function showUsers() {
+  const since = days => users.filter(u => Date.now() - new Date(u.date) < days * 864e5).length;
+  const table = el('table');
+  const head = table.insertRow();
+  head.append(el('th', 'Telefon'), el('th', 'Qeydiyyat'), el('th', 'Son giriş'), el('th', ''));
+  users.filter(u => u.phone.includes($('filter').value.trim())).forEach(u => {
+    const remove = el('button', 'Sil', 'plain'), cell = el('td');
+    remove.onclick = async () => {
+      if (!confirm(`${u.phone} silinsin?`)) return;
+      try {
+        await api('/api/admin/users', { phone: u.phone }, 'DELETE');
+        await loadUsers();
+      } catch (err) { say(err.message, 'error'); }
+    };
+    const act = (label, run) => {
+      const button = el('button', label, 'plain');
+      button.onclick = () => run()?.then(loadUsers).catch(err => say(err.message, 'error'));
+      return button;
+    };
+    const change = body => api('/api/admin/users', { phone: u.phone, ...body }, 'PATCH');
+    cell.append(remove,
+      act(u.blocked ? 'Blokdan çıxar' : 'Blokla', () => change({ blocked: !u.blocked })),
+      act('Yeni şifrə', () => {
+        const password = prompt(`${u.phone} üçün yeni şifrə (ən azı 8 simvol)`);
+        return password ? change({ password }) : null;
+      }));
+    table.insertRow().append(el('td', u.phone), el('td', u.date ? new Date(u.date).toLocaleString('tr-TR') : '-'), el('td', u.lastLogin ? new Date(u.lastLogin).toLocaleString('tr-TR') : '-'), cell);
+  });
+  $('table').replaceChildren(el('p', `Cəmi: ${users.length}. Son 24 saatda: ${since(1)}. Son 7 gündə: ${since(7)}.`), table);
+  const notes = {
+    backup: 'Ehtiyat nüsxə işləyir.',
+    local: 'DİQQƏT: ehtiyat nüsxə yoxdur. Server restart olanda istifadəçilər silinə bilər.',
+    error: 'DİQQƏT: ehtiyat nüsxəyə qoşulmaq olmur. BACKUP_URL və BACKUP_KEY-i yoxlayın.'
+  };
+  $('table').append(el('p', /^(localhost|127\.|192\.168\.)/.test(location.host)
+    ? `Siz lokal serverdəsiniz (${location.host}). Render-də qeydiyyatdan keçənlər burada görünməyəcək.`
+    : `Dostlarınız bu ünvandan qeydiyyatdan keçməlidir: ${location.origin}`), el('p', notes[users.storage] || ''));
+}
+async function loadUsers() {
+  users = await api('/api/admin/users');
+  showUsers();
+  $('raw').textContent = JSON.stringify(users, null, 2);
+}
+
+const FIELDS = { open: 'Açılış', km: '1 km', min: 'Minimum', yandexFee: 'Yandex haqqı', uberFee: 'Uber haqqı', biFee: 'BiTaksi haqqı' };
+async function loadConfig() {
+  const config = await (await fetch(API_BASE + '/api/config')).json();
+  $('notice').textContent = config.notice || '';
+  $('notice').hidden = !config.notice;
+  $('noticeText').value = config.notice || '';
+  $('tariff').replaceChildren(...Object.entries(FIELDS).map(([key, label]) => {
+    const wrap = el('label', label), input = el('input');
+    input.type = 'number';
+    input.step = '0.01';
+    input.id = 't_' + key;
+    input.value = config[key];
+    wrap.append(input);
+    return wrap;
+  }));
+}
+onClick('saveTariff', async () => {
+  const body = Object.fromEntries(Object.keys(FIELDS).map(key => [key, $('t_' + key).value]));
+  await api('/api/admin/settings', { ...body, notice: $('noticeText').value }, 'PUT');
+});
+$('csv').onclick = () => {
+  const rows = users.map(u => `="${u.phone.replace(/[^\d+]/g, '')}";${u.date || ''};${u.blocked ? 'bloklu' : 'aktiv'}`);
+  const link = el('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeffTelefon;Tarix;Status\n' + rows.join('\n')], { type: 'text/csv' }));
+  link.download = 'taximov-istifadeciler.csv';
+  link.click();
+};
+onClick('deleteAccount', async () => {
+  const password = prompt('Hesabı silmək üçün şifrənizi yazın');
+  if (!password) return;
+  await api('/api/account', { password }, 'DELETE');
+  store.del(recentKey());
+  logout();
+  say('Hesabınız silindi.', 'success');
+});
+const PRESETS = [['İST hava limanı', 41.2753, 28.7519], ['Sabiha Gökçen', 40.8986, 29.3092], ['Taksim', 41.037, 28.985]];
+$('presets').replaceChildren(...PRESETS.map(([name, lat, lon]) => {
+  const button = el('button', name, 'plain');
+  button.onclick = () => { picked.to[picked.to.length - 1] = { name, lat, lon }; clearResults(); renderStops(); showMap(); };
+  return button;
+}));
+
+/* ---------- Xəritədən nöqtə seçmək ---------- */
+let pickMap;
+$('pick').onclick = () => {
+  if (!window.L) return say('Xəritə yüklənmədi. İnterneti yoxlayın.', 'error');
+  $('picker').hidden = false;
+  const start = picked.to.at(-1) || picked.from || { lat: 41.015, lon: 28.98 };
+  if (!pickMap) {
+    pickMap = window.L.map('pmap');
+    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(pickMap);
+  }
+  pickMap.setView([start.lat, start.lon], 14);
+  pickMap.invalidateSize();
+};
+$('pickNo').onclick = () => { $('picker').hidden = true; };
+$('pickOk').onclick = async () => {
+  const { lat, lng } = pickMap.getCenter();
+  const place = { lat, lon: lng, name: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  $('picker').hidden = true;
+  try {
+    const p = (await (await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`)).json()).features[0].properties;
+    place.name = [p.name, p.street, p.housenumber, p.district].filter(Boolean).join(', ') || place.name;
+  } catch {}
+  picked.to[picked.to.length - 1] = place;
+  clearResults(); renderStops(); showMap();
+};
+
+/* ---------- Rəy və statistika ---------- */
+onClick('send', async () => {
+  await api('/api/feedback', { text: $('review').value });
+  $('review').value = '';
+});
+async function loadStats() {
+  const stats = await api('/api/admin/stats');
+  const chart = (title, rows) => {
+    const max = Math.max(1, ...rows.map(r => r[1]));
+    return [el('b', title), ...rows.flatMap(([label, value]) => {
+      const bar = el('div', undefined, 'bar');
+      bar.style.width = `${value / max * 100}%`;
+      return [el('small', `${label}: ${value}`), bar];
+    })];
+  };
+  const days = [...Array(7)].map((_, i) => new Date(Date.now() - (6 - i) * 864e5).toDateString());
+  $('stats').replaceChildren(
+    ...chart('Ən çox basılan tətbiq', ['yandex', 'uber', 'birtaxi'].map(k => [k, stats.clicks[k] || 0])),
+    ...chart('Son 7 günün qeydiyyatları', days.map(d => [new Date(d).toLocaleDateString('tr-TR'), users.filter(u => new Date(u.date).toDateString() === d).length])),
+    ...stats.reviews.map(r => el('p', `${r.phone}: ${r.text}`))
+  );
+}
+
+/* ---------- Dil və panel ---------- */
+$('sheet').onclick = () => $('map').classList.toggle('small');
+$('lang').value = lang;
+$('lang').onchange = () => { store.set('taximovLang', $('lang').value); location.reload(); };
+document.querySelectorAll?.('header, button, summary, small, input').forEach(node => {
+  if (node.placeholder) node.placeholder = t(node.placeholder);
+  for (const child of node.childNodes) if (child.nodeType === 3) child.textContent = t(child.textContent.trim()) === child.textContent.trim() ? child.textContent : t(child.textContent.trim());
+});
+
+onClick('login', () => enter('/api/login'));
+onClick('signup', () => enter('/api/signup'));
+onClick('load', () => loadUsers().then(loadStats));
+setInterval(() => { if (!$('admin').hidden) loadUsers().catch(() => {}); }, 20000);
+$('logout').onclick = () => { logout(); say(''); };
+$('filter').oninput = showUsers;
+$('home').onclick = () => usePlace('Home', 'Ev');
+$('work').onclick = () => usePlace('Work', 'İş');
+$('forget').onclick = () => {
+  for (const kind of ['Home', 'Work']) store.del(`taximov${kind}:${store.get('taximovPhone')}`);
+  say('Ev və İş ünvanları silindi.', 'success');
+};
+$('tabTaxi').onclick = () => showTab(false);
+$('tabAdmin').onclick = () => { showTab(true); loadConfig().then(loadUsers).then(loadStats).catch(err => say(err.message, 'error')); };
+$('add').onclick = () => { if (picked.to.length < 3) picked.to.push(null); clearResults(); renderStops(); };
+$('clear').onclick = () => { picked.to = [null]; clearResults(); renderStops(); showMap(); };
+$('locate').onclick = () => locate(false);
+$('toggle').onclick = () => {
+  const hidden = $('password').type === 'password';
+  $('password').type = hidden ? 'text' : 'password';
+  $('toggle').textContent = hidden ? 'Şifrəni gizlət' : 'Şifrəni göstər';
+};
+for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === 'Enter') $('login').click(); };
+autocomplete($('from'), $('fromList'), value => { picked.from = value; });
+
+$('nojs').remove();
+if (location.protocol === 'file:') say(FILE_WARNING, 'error');
+if (store.get('taximovToken')) showApp(); else renderStops();
+</script>
+</body>
+</html>

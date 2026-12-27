@@ -1,0 +1,373 @@
+const express = require('express');
+const cors = require('cors');
+const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+// Lokal .env faylı (Render-də Environment bölməsi istifadə olunur)
+try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const USERS_FILE = path.join(__dirname, 'users.json');
+const BACKUP_KEY_NAME = 'taximov:backup';
+const HTTP = { timeout: 8000, headers: { 'User-Agent': 'TaksiApp/1.0' } };
+const EMPTY = 'Zəhmət olmasa nömrə və şifrəni daxil edin.';
+
+app.use(cors());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+app.set('trust proxy', 1); // Render proxy arxasında real IP
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+  next();
+});
+
+function limit(max, minutes) {
+  const hits = new Map();
+  setInterval(() => hits.clear(), minutes * 60000).unref();
+  return (req, res, next) => {
+    const count = (hits.get(req.ip) || 0) + 1;
+    hits.set(req.ip, count);
+    if (count > max) return res.status(429).json({ error: 'Çox sayda cəhd. Bir az sonra yenidən yoxlayın.' });
+    next();
+  };
+}
+app.use(['/api/signup', '/api/login', '/api/account'], limit(20, 15));
+app.use('/api/admin', limit(200, 15));
+app.use(['/api/search', '/api/compare', '/api/click', '/api/feedback'], limit(60, 1));
+
+const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const sign = data => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+function createToken(phone, role) {
+  const data = Buffer.from(JSON.stringify({ phone, role, exp: Date.now() + 30 * 864e5 })).toString('base64url');
+  return `${data}.${sign(data)}`;
+}
+function requireLogin(req, res, next) {
+  const [data, mac] = String(req.get('authorization') || '').replace('Bearer ', '').split('.');
+  if (data && mac === sign(data)) {
+    req.user = JSON.parse(Buffer.from(data, 'base64url'));
+    if (req.user.exp > Date.now()) return next();
+  }
+  res.status(401).json({ error: 'Sessiya bitib. Yenidən daxil olun.' });
+}
+const adminPhone = () => String(process.env.ADMIN_PHONE || '').replace(/[\s()-]/g, '');
+function requireAdmin(req, res, next) {
+  if (req.user.role === 'admin' && req.user.phone === adminPhone()) return next();
+  res.status(403).json({ error: 'İcazəsiz giriş' });
+}
+
+const scrypt = (password, salt) => crypto.scryptSync(password, salt, 32).toString('hex');
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `s1:${salt}:${scrypt(password, salt)}`;
+}
+function checkPassword(password, stored) {
+  if (!stored.startsWith('s1:')) return password === stored; // köhnə qeydlər
+  const [, salt, hash] = stored.split(':');
+  return scrypt(password, salt) === hash;
+}
+const cleanPhone = value => String(value || '').replace(/[\s()-]/g, '');
+
+/* ---------- Saxlama ---------- */
+function readLocal() {
+  try {
+    if (!fs.existsSync(USERS_FILE)) return [];
+    const users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8').trim() || '[]');
+    if (!Array.isArray(users)) throw new Error('users.json massiv deyil');
+    return users;
+  } catch (err) {
+    console.error('users.json oxunmadı:', err.message);
+    try { fs.copyFileSync(USERS_FILE, USERS_FILE + '.bak'); } catch (e) { console.error(e.message); }
+    return [];
+  }
+}
+
+// Upstash Redis REST: BACKUP_URL = REST URL, BACKUP_KEY = REST token
+async function backup(command) {
+  const res = await fetch(process.env.BACKUP_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.BACKUP_KEY}` },
+    body: JSON.stringify(command),
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!res.ok) throw new Error(`backup ${res.status}`);
+  return (await res.json()).result;
+}
+const hasBackup = () => Boolean(process.env.BACKUP_URL && process.env.BACKUP_KEY);
+const merge = (first, second) => [...new Map([...first, ...second].map(u => [u.phone, u])).values()];
+const readBackup = async () => JSON.parse((await backup(['GET', BACKUP_KEY_NAME])) || '[]');
+
+async function loadUsers() {
+  const local = readLocal();
+  if (!hasBackup()) return local;
+  try {
+    return merge(local, await readBackup());
+  } catch (err) {
+    console.warn('Backup oxunmadı:', err.message);
+    return local;
+  }
+}
+
+async function saveUsers(users) {
+  try {
+    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8');
+  } catch (err) {
+    console.error('users.json yazılmadı:', err.message);
+    return false;
+  }
+  if (hasBackup()) {
+    try {
+      // Uzaq nüsxə oxunmasa, üstünə yazılmır
+      const all = merge(await readBackup(), users);
+      await backup(['SET', BACKUP_KEY_NAME, JSON.stringify(all)]);
+    } catch (err) {
+      console.warn('Backup yazılmadı:', err.message);
+    }
+  }
+  return true;
+}
+
+// Eyni anda gələn qeydiyyatlar növbə ilə işlənir
+let queue = Promise.resolve();
+function inQueue(task) {
+  const result = queue.then(task);
+  queue = result.catch(() => {});
+  return result;
+}
+
+/* ---------- Route-lar ---------- */
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, service: 'taximov', timestamp: new Date().toISOString() });
+});
+
+app.post('/api/signup', async (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  const password = String(req.body?.password || '');
+  if (!phone || !password) return res.status(400).json({ error: EMPTY });
+  if (!/^\+?\d{10,15}$/.test(phone)) return res.status(400).json({ error: 'Telefon nömrəsini düzgün yazın.' });
+  if (password.length < 8) return res.status(400).json({ error: 'Şifrə ən azı 8 simvoldan ibarət olmalıdır!' });
+  if (phone === adminPhone()) return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
+  try {
+    const status = await inQueue(async () => {
+      const users = await loadUsers();
+      if (users.some(u => u.phone === phone)) return 'duplicate';
+      users.push({ phone, password: hashPassword(password), date: new Date().toISOString() });
+      return (await saveUsers(users)) ? 'ok' : 'failed';
+    });
+    if (status === 'duplicate') return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
+    if (status === 'failed') return res.status(500).json({ error: 'Məlumatı yadda saxlamaq mümkün olmadı.' });
+    res.json({ success: true, message: 'Qeydiyyat uğurla tamamlandı!', token: createToken(phone) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ error: 'Məlumatı yadda saxlamaq mümkün olmadı.' });
+  }
+});
+
+app.post('/api/login', async (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  const password = String(req.body?.password || '');
+  if (!phone || !password) return res.status(400).json({ error: EMPTY });
+  if (phone === adminPhone()) {
+    if (password !== process.env.ADMIN_PASSWORD) return res.status(400).json({ error: 'Daxil edilən nömrə və ya şifrə yanlışdır!' });
+    return res.json({ success: true, message: 'Giriş uğurludur!', token: createToken(phone, 'admin'), role: 'admin' });
+  }
+  const users = await loadUsers();
+  if (!users.some(u => u.phone === phone && checkPassword(password, u.password))) {
+    return res.status(400).json({ error: 'Daxil edilən nömrə və ya şifrə yanlışdır!' });
+  }
+  if (users.find(u => u.phone === phone).blocked) return res.status(403).json({ error: 'Hesabınız bloklanıb.' });
+  await updateUsers(list => list.map(u => u.phone === phone ? { ...u, lastLogin: new Date().toISOString() } : u))
+    .catch(err => console.warn(err.message));
+  res.json({ success: true, message: 'Giriş uğurludur!', token: createToken(phone) });
+});
+
+app.get('/api/admin/users', requireLogin, requireAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let storage = 'local';
+  if (hasBackup()) {
+    try { await readBackup(); storage = 'backup'; } catch { storage = 'error'; }
+  }
+  res.set('X-Storage', storage);
+  res.json((await loadUsers()).map(({ phone, date, lastLogin, blocked }) => ({ phone, date, lastLogin, blocked: Boolean(blocked) })));
+});
+
+// İstifadəçi siyahısını dəyişir: həm lokal faylda, həm ehtiyat nüsxədə
+const updateUsers = change => inQueue(async () => {
+  const local = readLocal();
+  const users = change(hasBackup() ? merge(local, await readBackup()) : local);
+  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8');
+  if (hasBackup()) await backup(['SET', BACKUP_KEY_NAME, JSON.stringify(users)]);
+});
+const done = (res, task, message) => task
+  .then(() => res.json({ success: true, message }))
+  .catch(err => { console.error(err.message); res.status(500).json({ error: 'Əməliyyat alınmadı.' }); });
+
+app.delete('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  done(res, updateUsers(users => users.filter(u => u.phone !== phone)), 'İstifadəçi silindi.');
+});
+
+app.patch('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
+  const phone = cleanPhone(req.body?.phone);
+  const { password, blocked } = req.body || {};
+  if (password !== undefined && String(password).length < 8) return res.status(400).json({ error: 'Şifrə ən azı 8 simvoldan ibarət olmalıdır!' });
+  done(res, updateUsers(users => users.map(u => u.phone !== phone ? u : {
+    ...u,
+    ...(password !== undefined && { password: hashPassword(String(password)) }),
+    ...(typeof blocked === 'boolean' && { blocked })
+  })), 'Dəyişiklik yadda saxlanıldı.');
+});
+
+app.delete('/api/account', requireLogin, async (req, res) => {
+  const user = (await loadUsers()).find(u => u.phone === req.user.phone);
+  if (!user || !checkPassword(String(req.body?.password || ''), user.password)) {
+    return res.status(400).json({ error: 'Şifrə yanlışdır.' });
+  }
+  done(res, updateUsers(users => users.filter(u => u.phone !== user.phone)), 'Hesabınız silindi.');
+});
+
+/* ---------- Tarif və elan ---------- */
+const SETTINGS_FILE = path.join(__dirname, 'settings.json');
+const DEFAULTS = { open: 71.94, km: 47.92, min: 230, yandexFee: 0, uberFee: 50, biFee: 50, notice: '' };
+async function loadSettings() {
+  try {
+    const raw = hasBackup() ? await backup(['GET', 'taximov:settings']) : fs.readFileSync(SETTINGS_FILE, 'utf8');
+    return { ...DEFAULTS, ...JSON.parse(raw || '{}') };
+  } catch {
+    return DEFAULTS;
+  }
+}
+app.get('/api/config', async (req, res) => res.json({ ...(await loadSettings()) }));
+app.put('/api/admin/settings', requireLogin, requireAdmin, (req, res) => {
+  const settings = { notice: String(req.body?.notice || '').slice(0, 300) };
+  for (const key of ['open', 'km', 'min', 'yandexFee', 'uberFee', 'biFee']) {
+    const value = Number(req.body?.[key]);
+    if (!(value >= 0 && value < 100000)) return res.status(400).json({ error: 'Tarif rəqəmlərini düzgün yazın.' });
+    settings[key] = value;
+  }
+  const save = async () => {
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8');
+    if (hasBackup()) await backup(['SET', 'taximov:settings', JSON.stringify(settings)]);
+  };
+  done(res, save(), 'Tarif yadda saxlanıldı.');
+});
+
+/* ---------- Rəylər və klik statistikası ---------- */
+const STATS_FILE = path.join(__dirname, 'stats.json');
+async function loadStats() {
+  let raw = null;
+  if (hasBackup()) raw = await backup(['GET', 'taximov:stats']);
+  else if (fs.existsSync(STATS_FILE)) raw = fs.readFileSync(STATS_FILE, 'utf8');
+  return { clicks: {}, reviews: [], ...JSON.parse(raw || '{}') };
+}
+const updateStats = change => inQueue(async () => {
+  const stats = await loadStats();
+  change(stats);
+  fs.writeFileSync(STATS_FILE, JSON.stringify(stats), 'utf8');
+  if (hasBackup()) await backup(['SET', 'taximov:stats', JSON.stringify(stats)]);
+});
+app.post('/api/click', requireLogin, (req, res) => {
+  const name = String(req.body?.app);
+  if (!['yandex', 'uber', 'birtaxi'].includes(name)) return res.status(400).json({ error: 'Naməlum tətbiq.' });
+  done(res, updateStats(s => { s.clicks[name] = (s.clicks[name] || 0) + 1; }), 'OK');
+});
+app.post('/api/feedback', requireLogin, (req, res) => {
+  const text = String(req.body?.text || '').trim().slice(0, 500);
+  if (!text) return res.status(400).json({ error: 'Rəyinizi yazın.' });
+  const review = { phone: req.user.phone, text, date: new Date().toISOString() };
+  done(res, updateStats(s => { s.reviews = [review, ...s.reviews].slice(0, 100); }), 'Rəyiniz göndərildi.');
+});
+app.get('/api/admin/stats', requireLogin, requireAdmin, (req, res) => {
+  loadStats().then(s => res.json(s)).catch(() => res.status(500).json({ error: 'Statistika oxunmadı.' }));
+});
+
+app.get('/api/search', async (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (query.length < 2) return res.json([]);
+  try {
+    const { data } = await axios.get(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8&lang=default&lat=41.01&lon=28.98`, HTTP);
+    const results = data.features.filter(f => f.properties.countrycode === 'TR').map(({ properties: p, geometry: g }) => ({
+      name: [p.name, p.street, p.housenumber, p.district, p.city || p.state, p.country].filter(Boolean).join(', '),
+      lat: g.coordinates[1],
+      lon: g.coordinates[0]
+    })).filter(r => r.name);
+    if (results.length) return res.json(results);
+  } catch (err) {
+    console.warn('Photon:', err.message);
+  }
+  try {
+    const { data } = await axios.get(
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=tr&limit=8`, HTTP);
+    res.json(data.map(d => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) })));
+  } catch (err) {
+    console.warn('Nominatim:', err.message);
+    res.json([]);
+  }
+});
+
+async function getRouteData(startCoord, endCoord, waypoints = []) {
+  const points = [startCoord, ...waypoints, endCoord].map(c => `${c.lon},${c.lat}`).join(';');
+  try {
+    const { data } = await axios.get(
+      `https://router.project-osrm.org/route/v1/driving/${points}?overview=simplified&geometries=geojson`, HTTP);
+    const route = data.routes[0];
+    return {
+      distanceKm: (route.distance / 1000).toFixed(1),
+      tripDurationMinutes: Math.round(route.duration / 60),
+      geometry: route.geometry.coordinates
+    };
+  } catch (err) {
+    console.warn('OSRM:', err.message);
+    return null;
+  }
+}
+
+// Sarı taksi tarifi + xidmət haqqı (TL). Admin paneldən dəyişdirilir.
+function calculateTaxiPrices(distanceKm, tripDurationMinutes, t = DEFAULTS) {
+  const dist = Number(distanceKm), tripTime = tripDurationMinutes;
+  const trafficCost = Math.max(0, tripTime - Math.round(dist * 1.8)) * 3.5;
+  const meter = Math.max(t.min, t.open + dist * t.km + trafficCost);
+  const service = (name, fee) => ({ name, fee, price: (meter + fee).toFixed(2), tripDuration: tripTime });
+  return { yandex: service('Yandex Go', t.yandexFee), uber: service('Uber', t.uberFee), birtaxi: service('BiTaksi', t.biFee) };
+}
+
+// Silinmiş və ya bloklanmış istifadəçi qiymət ala bilməz
+async function activeUser(req, res, next) {
+  if (req.user.role === 'admin') return next();
+  const user = (await loadUsers()).find(u => u.phone === req.user.phone);
+  if (user && !user.blocked) return next();
+  res.status(401).json({ error: 'Hesab aktiv deyil.' });
+}
+
+app.post('/api/compare', requireLogin, activeUser, async (req, res) => {
+  const { startCoord, endCoord, pickupName, dropoffName } = req.body || {};
+  const waypoints = Array.isArray(req.body?.waypoints) ? req.body.waypoints : []; // ara ünvanlar
+  const valid = c => c && [c.lat, c.lon].every(v => v !== null && v !== '' && Number.isFinite(Number(v)));
+  if (!valid(startCoord) || !valid(endCoord) || waypoints.length > 2 || !waypoints.every(valid)) {
+    return res.status(400).json({ error: 'Zəhmət olmasa həm Haradan, həm də Haraya yerlərini seçin.' });
+  }
+  const numbers = c => ({ lat: Number(c.lat), lon: Number(c.lon) });
+  const route = await getRouteData(numbers(startCoord), numbers(endCoord), waypoints.map(numbers));
+  if (!route) return res.status(500).json({ error: 'Məsafə və marşrutu hesablamaq mümkün olmadı.' });
+  res.json({
+    ...route,
+    pickup: pickupName,
+    dropoff: dropoffName,
+    services: calculateTaxiPrices(route.distanceKm, route.tripDurationMinutes, await loadSettings())
+  });
+});
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Route tapılmadı', path: req.originalUrl });
+});
+
+// users.json və server.js brauzerdən açılmasın
+app.use((req, res, next) => ['/', '/index.html', '/manifest.json', '/icon.svg'].includes(req.path) ? next() : res.sendStatus(404));
+app.use(express.static(__dirname));
+app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+
+app.listen(PORT, () => console.log(`Server uğurla işləyir: http://localhost:${PORT}`));

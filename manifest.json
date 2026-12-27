@@ -1,0 +1,2 @@
+{ "name": "Taximov", "short_name": "Taximov", "start_url": "/", "display": "standalone", "background_color": "#eef1f6", "theme_color": "#ffc400",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
