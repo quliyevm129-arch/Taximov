@@ -422,4 +422,3 @@ app.use(express.static(__dirname, { setHeaders: res => res.set('Cache-Control', 
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 app.listen(PORT, () => console.log(`Server uğurla işləyir: http://localhost:${PORT}`));
-
