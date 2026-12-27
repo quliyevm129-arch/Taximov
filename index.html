@@ -66,6 +66,8 @@
   #starPick button{background:none;color:var(--taxi);font-size:36px;padding:4px}
   #picker input{margin:0 0 8px}
   #pickList{max-height:30vh;overflow:auto}
+  #consent{width:auto;margin-right:8px}
+  #privacy{position:fixed;inset:0;z-index:2100;background:var(--bg);overflow:auto;padding:16px}
   nav{display:flex;gap:8px;max-width:1000px;margin:auto;padding:12px 12px 0}
   a.ride{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:8px}
   a.ride:active,a.ride:hover{border-color:var(--taxi);border-width:2px}
@@ -84,6 +86,7 @@
     <input id="phone" type="tel" placeholder="Telefon nömrəsi" autocomplete="username">
     <input id="password" type="password" placeholder="Şifrə (ən azı 8 simvol)" autocomplete="current-password">
     <button type="button" id="toggle" class="plain">Şifrəni göstər</button>
+    <label><input type="checkbox" id="consent"><span>Məxfilik siyasətini oxudum və razıyam</span></label>
     <div class="row"><button id="login">Daxil ol</button><button id="signup" class="alt">Qeydiyyatdan keç</button></div>
   </section>
 
@@ -139,10 +142,12 @@
     <details><summary>Xam JSON</summary><div class="scroll"><pre id="raw"></pre></div></details>
   </section>
   <a id="invite" class="go" target="_blank" rel="noopener">Dostunu dəvət et (WhatsApp)</a>
+  <button type="button" id="privacyOpen" class="plain">Məxfilik siyasəti</button>
+  <div id="privacy" hidden><h2>Məxfilik siyasəti</h2><div id="policy"></div><button id="privacyClose" class="alt">Bağla</button></div>
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
-  <small>Versiya 13</small>
+  <small>Versiya 14</small>
 </main>
 <div id="picker" hidden><input id="pickSearch" placeholder="Ünvan axtar" autocomplete="off"><div class="list" id="pickList"></div><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
@@ -174,7 +179,72 @@ const DICT = { // Azərbaycan: [Türk, İngilis]
 };
 let lang = 'az';
 try { lang = localStorage.getItem('taximovLang') || 'az'; } catch {}
-const t = text => DICT[text]?.[lang === 'tr' ? 0 : lang === 'en' ? 1 : 9] || text;
+for (const [az, ...other] of [
+  ['Server oyanır, təxminən 1 dəqiqə gözləyin…','Sunucu uyanıyor, yaklaşık 1 dakika bekleyin…','Server is waking up, please wait about a minute…'],
+  ['Serverə qoşulmaq olmadı. İnterneti yoxlayın.','Sunucuya bağlanılamadı. İnterneti kontrol edin.','Could not reach the server. Check your connection.'],
+  ['Server xətası ({0})','Sunucu hatası ({0})','Server error ({0})'],
+  ['Ünvan tapılmadı. Başqa cür yazın.','Adres bulunamadı. Farklı yazın.','Address not found. Try different wording.'],
+  ['Brauzer mövqeyi dəstəkləmir.','Tarayıcı konumu desteklemiyor.','Your browser does not support location.'],
+  ['Mövqe alınmadı. İcazə verin və ya ünvanı yazın.','Konum alınamadı. İzin verin veya adresi yazın.','Location unavailable. Allow access or type the address.'],
+  ['{0} ünvanı yadda saxlanıldı.','{0} adresi kaydedildi.','{0} address saved.'],
+  ['Əvvəlcə "Haraya" ünvanını seçin, sonra "{0}" düyməsinə basın.','Önce "Nereye" adresini seçin, sonra "{0}" düğmesine basın.','Choose a destination first, then tap "{0}".'],
+  ['Ev və İş ünvanları silindi.','Ev ve İş adresleri silindi.','Home and Work addresses removed.'],
+  ['{0} TL xidmət haqqı daxil','{0} TL hizmet bedeli dahil','Includes {0} TL service fee'],
+  ['Xidmət haqqı məlum deyil','Hizmet bedeli bilinmiyor','Service fee unknown'],
+  ['Ünvan kopyalanır, tətbiqdə yapışdırın','Adres kopyalanır, uygulamaya yapıştırın','Address is copied; paste it in the app'],
+  ['Yalnız son ünvan ötürülür','Yalnızca son adres aktarılır','Only the final stop is passed on'],
+  ['{0} km, {1} dəq','{0} km, {1} dk','{0} km, {1} min'],
+  ['Təxmini qiymətdir. Pullu yol haqları daxil deyil.','Tahmini fiyattır. Ücretli yol bedelleri dahil değildir.','Estimate only. Road tolls are not included.'],
+  ['Qiymətə {0} ₺ körpü haqqı daxildir. Avrasya tuneli ilə gedilsə, körpü əvəzinə {1} ₺ tutulur (gecə 00–05 yarı qiymət).','Fiyata {0} ₺ köprü ücreti dahildir. Avrasya Tüneli kullanılırsa köprü yerine {1} ₺ alınır (00–05 arası yarı fiyat).','Includes a {0} ₺ bridge toll. Via the Eurasia Tunnel it is {1} ₺ instead (half price 00–05).'],
+  ['Gedişdən sonra: ödədiyiniz məbləğ (₺)','Yolculuktan sonra: ödediğiniz tutar (₺)','After the ride: amount you paid (₺)'],
+  ['Taksimetr təxmindən {0} ₺ çoxdur (xidmət və yol haqqı nəzərə alınmayıb).','Taksimetre tahminden {0} ₺ fazla (hizmet ve yol bedeli hariç).','The meter is {0} ₺ above the estimate (fees and tolls not counted).'],
+  ['Taksimetr təxmindən {0} ₺ azdır (xidmət və yol haqqı nəzərə alınmayıb).','Taksimetre tahminden {0} ₺ az (hizmet ve yol bedeli hariç).','The meter is {0} ₺ below the estimate (fees and tolls not counted).'],
+  ['Ödədiyim qiyməti göndər','Ödediğim tutarı gönder','Send the amount I paid'],
+  ['Şifrəni gizlət','Şifreyi gizle','Hide password'],
+  ['Hesabı silmək üçün şifrənizi yazın','Hesabı silmek için şifrenizi yazın','Enter your password to delete the account'],
+  ['Hesabınız silindi.','Hesabınız silindi.','Your account has been deleted.'],
+  ['Xəritə yüklənmədi. İnterneti yoxlayın.','Harita yüklenemedi. İnterneti kontrol edin.','The map did not load. Check your connection.'],
+  ['Cavab: {0}','Yanıt: {0}','Reply: {0}'],
+  ['İnternet yoxdur.','İnternet yok.','You are offline.'],
+  ['Son hesablama: {0}','Son hesaplama: {0}','Last estimate: {0}'],
+  ['{0}: {1} km, təxminən {2} ₺','{0}: {1} km, yaklaşık {2} ₺','{0}: {1} km, about {2} ₺'],
+  ['Dostunu dəvət et (WhatsApp)','Arkadaşını davet et (WhatsApp)','Invite a friend (WhatsApp)'],
+  ['Taximov ilə İstanbulda taksi qiymətinə bax: {0}','Taximov ile İstanbul’da taksi fiyatına bak: {0}','Check Istanbul taxi fares with Taximov: {0}'],
+  ['Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.','Konumunuz ve adresleriniz rota için harita hizmetlerine gönderilir.','Your location and addresses are sent to map services for routing.'],
+  ['Bu səhifə fayl kimi açılıb. npm start yazın və http://localhost:3000 açın.','Bu sayfa dosya olarak açıldı. npm start yazıp http://localhost:3000 adresini açın.','This page was opened as a file. Run npm start and open http://localhost:3000.'],
+  ['Məxfilik siyasətini oxudum və razıyam','Gizlilik politikasını okudum, kabul ediyorum','I have read and accept the privacy policy'],
+  ['Məxfilik siyasəti','Gizlilik politikası','Privacy policy'], ['Bağla','Kapat','Close'],
+  ['Davam etmək üçün məxfilik siyasətinə razılıq verin.','Devam etmek için gizlilik politikasını kabul edin.','Accept the privacy policy to continue.'],
+  ['Giriş uğurludur!','Giriş başarılı!','Logged in!'], ['Qeydiyyat uğurla tamamlandı!','Kayıt tamamlandı!','Registration complete!'],
+  ['Telefon nömrəsini düzgün yazın.','Telefon numarasını doğru yazın.','Enter a valid phone number.'],
+  ['Zəhmət olmasa nömrə və şifrəni daxil edin.','Lütfen numara ve şifre girin.','Enter your number and password.'],
+  ['Şifrə ən azı 8 simvoldan ibarət olmalıdır!','Şifre en az 8 karakter olmalı!','Password must be at least 8 characters.'],
+  ['Hesabınız bloklanıb.','Hesabınız engellendi.','Your account is blocked.'], ['Hesab aktiv deyil.','Hesap aktif değil.','Account is not active.'],
+  ['Sessiya bitib. Yenidən daxil olun.','Oturum süresi doldu. Tekrar giriş yapın.','Session expired. Please log in again.'],
+  ['Çox sayda cəhd. Bir az sonra yenidən yoxlayın.','Çok fazla deneme. Biraz sonra tekrar deneyin.','Too many attempts. Try again shortly.'],
+  ['Məlumatı yadda saxlamaq mümkün olmadı.','Bilgi kaydedilemedi.','Could not save your data.'],
+  ['Məsafə və marşrutu hesablamaq mümkün olmadı.','Mesafe ve rota hesaplanamadı.','Could not calculate the route.'],
+  ['Məbləği düzgün yazın.','Tutarı doğru yazın.','Enter a valid amount.'], ['Təşəkkür edirik!','Teşekkürler!','Thank you!'],
+  ['Ulduz seçin.','Yıldız seçin.','Choose a star rating.'], ['Rəyiniz göndərildi.','Yorumunuz gönderildi.','Your review was sent.'],
+  ['Rəylər oxunmadı.','Yorumlar okunamadı.','Could not load reviews.'],
+  ['Şifrə yanlışdır.','Şifre yanlış.','Wrong password.'], ['Əməliyyat alınmadı.','İşlem başarısız.','The action failed.']
+]) DICT[az] = other;
+const t = (text, ...args) => args.reduce((out, value, i) => out.replace(`{${i}}`, value), DICT[text]?.[lang === 'tr' ? 0 : lang === 'en' ? 1 : 9] || text);
+const CONTACT = ''; // əlaqə e-poçtunuzu bura yazın
+const POLICY = {
+  az: ['Toplanan məlumat: telefon nömrəsi, şifrənin hash-i, qeydiyyat, razılıq və giriş tarixi, rəyləriniz (nömrə ilə). Nömrəsiz statistika: axtarılan marşrutlar, basılan tətbiq, ödənilən məbləğ.',
+    'Ötürmə: mövqe və ünvanlar Photon, OpenStreetMap, OSRM və Google Maps-ə gedir. Məlumat Render və Upstash serverlərində saxlanır. Nömrə, rəy və ehtiyat siyahısı administratorun Telegram hesabına göndərilir. Bu xidmətlər Türkiyədən kənarda ola bilər.',
+    'Cihazınızda gediş tarixçəsi, Ev/İş ünvanları və giriş açarı saxlanır.',
+    'Hesabınızı saytdan silə bilərsiniz; hesab və rəylər silinir. Əvvəl göndərilmiş Telegram mesajları və fayllar qala bilər.'],
+  tr: ['Toplanan veriler: telefon numarası, şifre özeti (hash), kayıt, onay ve giriş tarihi, yorumlarınız (numarayla). Numarasız istatistik: aranan rotalar, tıklanan uygulama, ödenen tutar.',
+    'Aktarım: konum ve adresler Photon, OpenStreetMap, OSRM ve Google Maps’e gider. Veriler Render ve Upstash sunucularında saklanır. Numara, yorum ve yedek listesi yöneticinin Telegram hesabına gönderilir. Bu hizmetler Türkiye dışında olabilir.',
+    'Cihazınızda yolculuk geçmişi, Ev/İş adresleri ve oturum anahtarı saklanır.',
+    'Hesabınızı siteden silebilirsiniz; hesap ve yorumlar silinir. Daha önce gönderilen Telegram mesajları ve dosyaları kalabilir.'],
+  en: ['Data collected: phone number, password hash, sign-up, consent and login dates, your reviews (with your number). Statistics without your number: searched routes, tapped app, amount paid.',
+    'Sharing: location and addresses go to Photon, OpenStreetMap, OSRM and Google Maps. Data is stored on Render and Upstash. Numbers, reviews and backup lists are sent to the administrator’s Telegram. These services may be outside Türkiye.',
+    'Your device stores trip history, Home/Work addresses and the login token.',
+    'You can delete your account on this site; the account and reviews are removed. Telegram messages and files sent earlier may remain.']
+};
 
 const store = {
   get: key => { try { return localStorage.getItem(key) || ''; } catch { return ''; } },
@@ -201,7 +271,7 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
     } catch { throw new Error('Serverə qoşulmaq olmadı. İnterneti yoxlayın.'); }
     const data = await res.json().catch(() => null);
     if (res.status === 401 && token) logout();
-    if (!res.ok || data === null || data.error) throw new Error(data?.error || 'Server xətası (' + res.status + ')');
+    if (!res.ok || data === null || data.error) throw new Error(data?.error || t('Server xətası ({0})', res.status));
     if (Array.isArray(data)) data.storage = res.headers?.get('X-Storage');
     say(data.success ? data.message : '', data.success ? 'success' : '');
     return data;
@@ -321,8 +391,8 @@ function usePlace(kind, label) {
     clearResults(); renderStops(); showMap(); say('');
   } else if (current) {
     store.set(key, JSON.stringify(current));
-    say(`${label} ünvanı yadda saxlanıldı.`, 'success');
-  } else say(`Əvvəlcə "Haraya" ünvanını seçin, sonra "${label}" düyməsinə basın.`);
+    say(t('{0} ünvanı yadda saxlanıldı.', t(label)), 'success');
+  } else say(t('Əvvəlcə "Haraya" ünvanını seçin, sonra "{0}" düyməsinə basın.', t(label)));
 }
 
 // Boğazın təxmini orta xətti: [enlik, uzunluq]
@@ -375,7 +445,7 @@ onClick('compare', async () => {
     card.rel = 'noopener';
     card.onclick = () => { api('/api/click', { app: key }).catch(() => {}); navigator.clipboard?.writeText(text).catch(() => {}); };
     const info = el('div');
-    info.append(el('b', service.name), el('small', service.fee ? `${service.fee} TL xidmət haqqı daxil` : 'Xidmət haqqı məlum deyil'));
+    info.append(el('b', service.name), el('small', service.fee ? t('{0} TL xidmət haqqı daxil', service.fee) : 'Xidmət haqqı məlum deyil'));
     if (key === 'birtaxi') info.append(el('small', 'Ünvan kopyalanır, tətbiqdə yapışdırın'));
     if (key === 'yandex' && stops.length > 1) info.append(el('small', 'Yalnız son ünvan ötürülür'));
     card.append(info, el('div', `${Math.round(+service.price + toll)}–${Math.round(service.price * 1.1 + toll)} ₺`, 'price'));
@@ -383,11 +453,11 @@ onClick('compare', async () => {
   });
   $('results').hidden = false;
   $('results').replaceChildren(
-    el('p', `${data.distanceKm} km, ${data.tripDurationMinutes} dəq`, 'summary'), ...cards,
+    el('p', t('{0} km, {1} dəq', data.distanceKm, data.tripDurationMinutes), 'summary'), ...cards,
     el('small', 'Təxmini qiymətdir. Pullu yol haqları daxil deyil.')
   );
   if (crossings) {
-    $('results').append(el('p', `Qiymətə ${toll} ₺ körpü haqqı daxildir. Avrasya tuneli ilə gedilsə, körpü əvəzinə ${tolls.tunnel} ₺ tutulur (gecə 00–05 yarı qiymət).`));
+    $('results').append(el('p', t('Qiymətə {0} ₺ körpü haqqı daxildir. Avrasya tuneli ilə gedilsə, körpü əvəzinə {1} ₺ tutulur (gecə 00–05 yarı qiymət).', toll, tolls.tunnel)));
   }
   const share = el('a', 'WhatsApp-da paylaş', 'go');
   share.href = 'https://wa.me/?text=' + encodeURIComponent(`Taximov: ${route.map(p => p.name).join(' → ')}\n${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)} ₺-dən`);
@@ -396,11 +466,11 @@ onClick('compare', async () => {
   $('results').append(share);
   const paid = el('input'), verdict = el('small');
   paid.type = 'number';
-  paid.placeholder = 'Gedişdən sonra: ödədiyiniz məbləğ (₺)';
+  paid.placeholder = t('Gedişdən sonra: ödədiyiniz məbləğ (₺)');
   paid.oninput = () => {
     const expected = Number(data.services.yandex.price) - data.services.yandex.fee;
     const diff = Math.round(Number(paid.value) - expected);
-    verdict.textContent = paid.value ? `Taksimetr təxmindən ${Math.abs(diff)} ₺ ${diff > 0 ? 'çox' : 'az'}dır (xidmət və yol haqqı nəzərə alınmayıb).` : '';
+    verdict.textContent = paid.value ? t(`Taksimetr təxmindən {0} ₺ ${diff > 0 ? 'çox' : 'az'}dır (xidmət və yol haqqı nəzərə alınmayıb).`, Math.abs(diff)) : '';
   };
   const report = el('button', 'Ödədiyim qiyməti göndər', 'plain');
   report.onclick = async () => {
@@ -410,7 +480,7 @@ onClick('compare', async () => {
   };
   $('results').append(paid, verdict, report);
   store.set('taximovLast:' + store.get('taximovPhone'),
-    `${route.map(p => p.name).join(' → ')}: ${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)} ₺`);
+    t('{0}: {1} km, təxminən {2} ₺', route.map(p => p.name).join(' → '), data.distanceKm, Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)));
 });
 
 /* ---------- Giriş, admin, çıxış ---------- */
@@ -458,7 +528,7 @@ function logout() {
 }
 async function enter(path) {
   const phone = $('phone').value.trim();
-  const data = await api(path, { phone, password: $('password').value });
+  const data = await api(path, { phone, password: $('password').value, consent: $('consent').checked });
   store.set('taximovToken', data.token);
   store.set('taximovRole', data.role || '');
   store.set('taximovPhone', phone.replace(/[\s()-]/g, ''));
@@ -541,7 +611,7 @@ $('csv').onclick = () => {
   link.click();
 };
 onClick('deleteAccount', async () => {
-  const password = prompt('Hesabı silmək üçün şifrənizi yazın');
+  const password = prompt(t('Hesabı silmək üçün şifrənizi yazın'));
   if (!password) return;
   await api('/api/account', { password }, 'DELETE');
   store.del(recentKey());
@@ -596,7 +666,7 @@ async function showMine() {
   $('myReviews').replaceChildren(...mine.map(r => {
     const item = el('div');
     item.append(el('p', `${'★'.repeat(r.stars || 0)} ${r.text}`));
-    if (r.reply) item.append(el('small', `Cavab: ${r.reply}`));
+    if (r.reply) item.append(el('small', t('Cavab: {0}', r.reply)));
     return item;
   }));
 }
@@ -636,7 +706,7 @@ function showReviews() {
         } catch (err) { say(err.message, 'error'); }
       };
       item.append(el('p', `${r.phone}, ${new Date(r.date).toLocaleDateString('tr-TR')}: ${r.text || '(mətn yoxdur)'}`));
-      if (r.reply) item.append(el('small', `Cavab: ${r.reply}`));
+      if (r.reply) item.append(el('small', t('Cavab: {0}', r.reply)));
       item.append(answer);
       return item;
     })];
@@ -667,7 +737,7 @@ async function loadStats() {
 $('sheet').onclick = () => $('map').classList.toggle('small');
 $('lang').value = lang;
 $('lang').onchange = () => { store.set('taximovLang', $('lang').value); location.reload(); };
-document.querySelectorAll?.('header, button, summary, small, input, textarea, h2').forEach(node => {
+document.querySelectorAll?.('header, button, summary, small, input, textarea, h2, span, a').forEach(node => {
   if (node.placeholder) node.placeholder = t(node.placeholder);
   for (const child of node.childNodes) if (child.nodeType === 3) child.textContent = t(child.textContent.trim()) === child.textContent.trim() ? child.textContent : t(child.textContent.trim());
 });
@@ -698,18 +768,23 @@ $('locate').onclick = () => locate(false);
 $('toggle').onclick = () => {
   const hidden = $('password').type === 'password';
   $('password').type = hidden ? 'text' : 'password';
-  $('toggle').textContent = hidden ? 'Şifrəni gizlət' : 'Şifrəni göstər';
+  $('toggle').textContent = t(hidden ? 'Şifrəni gizlət' : 'Şifrəni göstər');
 };
 for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === 'Enter') $('login').click(); };
 autocomplete($('from'), $('fromList'), value => { picked.from = value; });
 
 $('nojs').remove();
-$('invite').href = 'https://wa.me/?text=' + encodeURIComponent('Taximov ilə İstanbulda taksi qiymətinə bax: ' + API_BASE);
+$('privacyOpen').onclick = () => {
+  $('policy').replaceChildren(...[...POLICY[lang], CONTACT].filter(Boolean).map(text => el('p', text)));
+  $('privacy').hidden = false;
+};
+$('privacyClose').onclick = () => { $('privacy').hidden = true; };
+$('invite').href = 'https://wa.me/?text=' + encodeURIComponent(t('Taximov ilə İstanbulda taksi qiymətinə bax: {0}', API_BASE));
 // Zəif internet: səhifə keşdən açılır, son hesablanan qiymət göstərilir
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 function showOffline() {
   const last = store.get('taximovLast:' + store.get('taximovPhone'));
-  say('İnternet yoxdur.' + (last ? ` Son hesablama: ${last}` : ''), 'error');
+  say(t('İnternet yoxdur.') + (last ? ' ' + t('Son hesablama: {0}', last) : ''), 'error');
 }
 window.addEventListener?.('offline', showOffline);
 if (navigator.onLine === false) showOffline();

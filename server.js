@@ -144,7 +144,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 13, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 14, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -154,11 +154,12 @@ app.post('/api/signup', async (req, res) => {
   if (!/^\+?\d{10,15}$/.test(phone)) return res.status(400).json({ error: 'Telefon nömrəsini düzgün yazın.' });
   if (password.length < 8) return res.status(400).json({ error: 'Şifrə ən azı 8 simvoldan ibarət olmalıdır!' });
   if (phone === adminPhone()) return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
+  if (req.body?.consent !== true) return res.status(400).json({ error: 'Davam etmək üçün məxfilik siyasətinə razılıq verin.' });
   try {
     const status = await inQueue(async () => {
       const users = await loadUsers();
       if (users.some(u => u.phone === phone)) return 'duplicate';
-      users.push({ phone, password: hashPassword(password), date: new Date().toISOString() });
+      users.push({ phone, password: hashPassword(password), consent: new Date().toISOString(), date: new Date().toISOString() });
       return (await saveUsers(users)) ? 'ok' : 'failed';
     });
     if (status === 'duplicate') return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
@@ -214,6 +215,7 @@ const done = (res, task, message) => task
 app.delete('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
   const phone = cleanPhone(req.body?.phone);
   done(res, updateUsers(users => users.filter(u => u.phone !== phone))
+    .then(() => updateStats(s => { s.reviews = s.reviews.filter(r => r.phone !== phone); }))
     .then(() => notify(`Admin hesabı sildi: ${phone}`)), 'İstifadəçi silindi.');
 });
 
@@ -238,6 +240,7 @@ app.delete('/api/account', requireLogin, async (req, res) => {
     return res.status(400).json({ error: 'Şifrə yanlışdır.' });
   }
   done(res, updateUsers(users => users.filter(u => u.phone !== user.phone))
+    .then(() => updateStats(s => { s.reviews = s.reviews.filter(r => r.phone !== user.phone); }))
     .then(() => notify(`İstifadəçi öz hesabını sildi: ${user.phone}`)), 'Hesabınız silindi.');
 });
 
