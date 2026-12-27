@@ -119,6 +119,7 @@
       <div id="starPick"></div>
       <textarea id="review" maxlength="500" rows="4" placeholder="Fikrinizi yazın (istəyə görə)"></textarea>
       <button id="send" class="alt">Göndər</button>
+      <div id="myReviews"></div>
     </div>
     <div id="reviewAdmin" hidden><h2>Rəylər</h2><p id="average"></p><div class="row" id="starFilter"></div><div id="reviewList"></div></div>
   </section>
@@ -139,7 +140,7 @@
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
-  <small>Versiya 10</small>
+  <small>Versiya 11</small>
 </main>
 <div id="picker" hidden><input id="pickSearch" placeholder="Ünvan axtar" autocomplete="off"><div class="list" id="pickList"></div><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
@@ -362,6 +363,9 @@ onClick('compare', async () => {
   saveTrip(from, stops);
   const links = appLinks(from, stops);
   const text = [from, ...stops].map(p => p.name).join('\n');
+  const route = [from, ...stops];
+  const crossings = route.filter((p, i) => i && inAsia(p) !== inAsia(route[i - 1])).length;
+  const toll = crossings * tolls.bridge;
   const cards = Object.entries(data.services).sort((a, b) => a[1].price - b[1].price).map(([key, service]) => {
     const card = el('a', undefined, 'ride');
     card.href = links[key];
@@ -372,20 +376,19 @@ onClick('compare', async () => {
     info.append(el('b', service.name), el('small', service.fee ? `${service.fee} TL xidmət haqqı daxil` : 'Xidmət haqqı məlum deyil'));
     if (key === 'birtaxi') info.append(el('small', 'Ünvan kopyalanır, tətbiqdə yapışdırın'));
     if (key === 'yandex' && stops.length > 1) info.append(el('small', 'Yalnız son ünvan ötürülür'));
-    card.append(info, el('div', `${Math.round(service.price)}–${Math.round(service.price * 1.1)} ₺`, 'price'));
+    card.append(info, el('div', `${Math.round(+service.price + toll)}–${Math.round(service.price * 1.1 + toll)} ₺`, 'price'));
     return card;
   });
   $('results').hidden = false;
   $('results').replaceChildren(
     el('p', `${data.distanceKm} km, ${data.tripDurationMinutes} dəq`, 'summary'), ...cards,
-    el('small', 'Təxmini qiymətdir. Körpü, tunel və yol haqları daxil deyil.')
+    el('small', 'Təxmini qiymətdir. Pullu yol haqları daxil deyil.')
   );
-  const route = [from, ...stops];
-  if (route.some((p, i) => i && inAsia(p) !== inAsia(route[i - 1]))) {
-    $('results').append(el('p', 'Boğazı keçirsiniz: körpü və ya tunel haqqı qiymətə əlavə olunacaq.'));
+  if (crossings) {
+    $('results').append(el('p', `Qiymətə ${toll} ₺ körpü haqqı daxildir. Avrasya tuneli ilə gedilsə, körpü əvəzinə ${tolls.tunnel} ₺ tutulur (gecə 00–05 yarı qiymət).`));
   }
   const share = el('a', 'WhatsApp-da paylaş', 'go');
-  share.href = 'https://wa.me/?text=' + encodeURIComponent(`Taximov: ${route.map(p => p.name).join(' → ')}\n${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)))} ₺-dən`);
+  share.href = 'https://wa.me/?text=' + encodeURIComponent(`Taximov: ${route.map(p => p.name).join(' → ')}\n${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)} ₺-dən`);
   share.target = '_blank';
   share.rel = 'noopener';
   $('results').append(share);
@@ -440,6 +443,7 @@ function logout() {
   $('phone').value = $('password').value = $('raw').textContent = '';
   $('table').replaceChildren();
   $('reviewList').replaceChildren();
+  $('myReviews').replaceChildren();
   users = []; reviews = [];
 }
 async function enter(path) {
@@ -496,9 +500,11 @@ async function loadUsers() {
   $('raw').textContent = JSON.stringify(users, null, 2);
 }
 
-const FIELDS = { open: 'Açılış', km: '1 km', min: 'Minimum', yandexFee: 'Yandex haqqı', uberFee: 'Uber haqqı', biFee: 'BiTaksi haqqı' };
+const FIELDS = { open: 'Açılış', km: '1 km', min: 'Minimum', yandexFee: 'Yandex haqqı', uberFee: 'Uber haqqı', biFee: 'BiTaksi haqqı', bridge: 'Körpü haqqı', tunnel: 'Avrasya tuneli' };
+let tolls = { bridge: 59, tunnel: 330 };
 async function loadConfig() {
   const config = await (await fetch(API_BASE + '/api/config')).json();
+  tolls = config;
   $('notice').textContent = config.notice || '';
   $('notice').hidden = !config.notice;
   $('noticeText').value = config.notice || '';
@@ -572,7 +578,17 @@ onClick('send', async () => {
   await api('/api/feedback', { text: $('review').value, stars });
   $('review').value = '';
   pickStars(0);
+  await showMine();
 });
+async function showMine() {
+  const mine = await api('/api/feedback');
+  $('myReviews').replaceChildren(...mine.map(r => {
+    const item = el('div');
+    item.append(el('p', `${'★'.repeat(r.stars || 0)} ${r.text}`));
+    if (r.reply) item.append(el('small', `Cavab: ${r.reply}`));
+    return item;
+  }));
+}
 
 let stars = 0, reviews = [], filter = 0;
 function pickStars(value) {
@@ -596,8 +612,23 @@ function showReviews() {
   $('reviewList').replaceChildren(...[5, 4, 3, 2, 1, 0].filter(n => !filter || n === filter).flatMap(n => {
     const group = reviews.filter(r => (r.stars || 0) === n);
     if (!group.length) return [];
-    return [el('h3', n ? '★'.repeat(n) : 'Ulduzsuz'), ...group.map(r =>
-      el('p', `${r.phone}, ${new Date(r.date).toLocaleDateString('tr-TR')}: ${r.text || '(mətn yoxdur)'}`))];
+    return [el('h3', n ? '★'.repeat(n) : 'Ulduzsuz'), ...group.map(r => {
+      const item = el('div');
+      const answer = el('button', r.reply ? 'Cavabı dəyiş' : 'Cavab yaz', 'plain');
+      answer.onclick = async () => {
+        const reply = prompt('Cavabınız', r.reply || '');
+        if (!reply) return;
+        try {
+          await api('/api/admin/feedback', { phone: r.phone, date: r.date, reply }, 'PATCH');
+          r.reply = reply;
+          showReviews();
+        } catch (err) { say(err.message, 'error'); }
+      };
+      item.append(el('p', `${r.phone}, ${new Date(r.date).toLocaleDateString('tr-TR')}: ${r.text || '(mətn yoxdur)'}`));
+      if (r.reply) item.append(el('small', `Cavab: ${r.reply}`));
+      item.append(answer);
+      return item;
+    })];
   }));
 }
 async function loadStats() {
@@ -612,6 +643,7 @@ async function loadStats() {
   };
   const days = [...Array(7)].map((_, i) => new Date(Date.now() - (6 - i) * 864e5).toDateString());
   $('stats').replaceChildren(
+    ...chart('Ən çox axtarılan marşrutlar', Object.entries(stats.routes).sort((a, b) => b[1] - a[1]).slice(0, 10)),
     ...chart('Ən çox basılan tətbiq', ['yandex', 'uber', 'birtaxi'].map(k => [k, stats.clicks[k] || 0])),
     ...chart('Son 7 günün qeydiyyatları', days.map(d => [new Date(d).toLocaleDateString('tr-TR'), users.filter(u => new Date(u.date).toDateString() === d).length]))
   );
@@ -643,7 +675,7 @@ $('tabReviews').onclick = () => {
   showTab('reviews');
   if (store.get('taximovRole') === 'admin') {
     api('/api/admin/stats').then(s => { reviews = s.reviews; showReviews(); }).catch(err => say(err.message, 'error'));
-  }
+  } else showMine().catch(err => say(err.message, 'error'));
 };
 $('tabAdmin').onclick = () => { showTab('admin'); loadConfig().then(loadUsers).then(loadStats).catch(err => say(err.message, 'error')); };
 $('add').onclick = () => { if (picked.to.length < 3) picked.to.push(null); clearResults(); renderStops(); };
@@ -663,4 +695,3 @@ if (store.get('taximovToken')) showApp(); else renderStops();
 </script>
 </body>
 </html>
-

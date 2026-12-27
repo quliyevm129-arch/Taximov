@@ -140,7 +140,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 10, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 11, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -158,6 +158,7 @@ app.post('/api/signup', async (req, res) => {
       return (await saveUsers(users)) ? 'ok' : 'failed';
     });
     if (status === 'duplicate') return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
+    if (status === 'ok') notify(`Yeni qeydiyyat: ${phone}`);
     if (status === 'failed') return res.status(500).json({ error: 'Məlumatı yadda saxlamaq mümkün olmadı.' });
     res.json({ success: true, message: 'Qeydiyyat uğurla tamamlandı!', token: createToken(phone) });
   } catch (err) {
@@ -231,7 +232,7 @@ app.delete('/api/account', requireLogin, async (req, res) => {
 
 /* ---------- Tarif və elan ---------- */
 const SETTINGS_FILE = path.join(__dirname, 'settings.json');
-const DEFAULTS = { open: 71.94, km: 47.92, min: 230, yandexFee: 0, uberFee: 50, biFee: 50, notice: '' };
+const DEFAULTS = { open: 71.94, km: 47.92, min: 230, yandexFee: 0, uberFee: 50, biFee: 50, bridge: 59, tunnel: 330, notice: '' };
 async function loadSettings() {
   try {
     const raw = hasBackup() ? await backup(['GET', 'taximov:settings']) : fs.readFileSync(SETTINGS_FILE, 'utf8');
@@ -243,7 +244,7 @@ async function loadSettings() {
 app.get('/api/config', async (req, res) => res.json({ ...(await loadSettings()) }));
 app.put('/api/admin/settings', requireLogin, requireAdmin, (req, res) => {
   const settings = { notice: String(req.body?.notice || '').slice(0, 300) };
-  for (const key of ['open', 'km', 'min', 'yandexFee', 'uberFee', 'biFee']) {
+  for (const key of ['open', 'km', 'min', 'yandexFee', 'uberFee', 'biFee', 'bridge', 'tunnel']) {
     const value = Number(req.body?.[key]);
     if (!(value >= 0 && value < 100000)) return res.status(400).json({ error: 'Tarif rəqəmlərini düzgün yazın.' });
     settings[key] = value;
@@ -255,13 +256,22 @@ app.put('/api/admin/settings', requireLogin, requireAdmin, (req, res) => {
   done(res, save(), 'Tarif yadda saxlanıldı.');
 });
 
+/* ---------- Telegram bildirişi (opsional) ---------- */
+function notify(text) {
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = process.env;
+  if (!token || !chat) return;
+  // token xəta mətnində görünməsin deyə yalnız status yazılır
+  axios.post(`https://api.telegram.org/bot${token}/sendMessage`, { chat_id: chat, text }, { timeout: 8000 })
+    .catch(err => console.warn('Telegram:', err.response?.status || 'qoşulmadı'));
+}
+
 /* ---------- Rəylər və klik statistikası ---------- */
 const STATS_FILE = path.join(__dirname, 'stats.json');
 async function loadStats() {
   let raw = null;
   if (hasBackup()) raw = await backup(['GET', 'taximov:stats']);
   else if (fs.existsSync(STATS_FILE)) raw = fs.readFileSync(STATS_FILE, 'utf8');
-  return { clicks: {}, reviews: [], ...JSON.parse(raw || '{}') };
+  return { clicks: {}, reviews: [], routes: {}, ...JSON.parse(raw || '{}') };
 }
 const updateStats = change => inQueue(async () => {
   const stats = await loadStats();
@@ -279,7 +289,21 @@ app.post('/api/feedback', requireLogin, (req, res) => {
   const stars = Number(req.body?.stars);
   if (![1, 2, 3, 4, 5].includes(stars)) return res.status(400).json({ error: 'Ulduz seçin.' });
   const review = { phone: req.user.phone, stars, text, date: new Date().toISOString() };
-  done(res, updateStats(s => { s.reviews = [review, ...s.reviews].slice(0, 100); }), 'Rəyiniz göndərildi.');
+  done(res, updateStats(s => { s.reviews = [review, ...s.reviews].slice(0, 100); })
+    .then(() => notify(`Yeni rəy: ${stars}★ ${review.phone}\n${text}`)), 'Rəyiniz göndərildi.');
+});
+app.get('/api/feedback', requireLogin, (req, res) => {
+  loadStats().then(s => res.json(s.reviews.filter(r => r.phone === req.user.phone)))
+    .catch(() => res.status(500).json({ error: 'Rəylər oxunmadı.' }));
+});
+app.patch('/api/admin/feedback', requireLogin, requireAdmin, (req, res) => {
+  const { phone, date } = req.body || {};
+  const reply = String(req.body?.reply || '').trim().slice(0, 500);
+  if (!reply) return res.status(400).json({ error: 'Cavabı yazın.' });
+  done(res, updateStats(s => {
+    const review = s.reviews.find(r => r.phone === phone && r.date === date);
+    if (review) review.reply = reply;
+  }), 'Cavab göndərildi.');
 });
 app.get('/api/admin/stats', requireLogin, requireAdmin, (req, res) => {
   loadStats().then(s => res.json(s)).catch(() => res.status(500).json({ error: 'Statistika oxunmadı.' }));
@@ -373,6 +397,13 @@ app.post('/api/compare', requireLogin, activeUser, async (req, res) => {
   const numbers = c => ({ lat: Number(c.lat), lon: Number(c.lon) });
   const route = await getRouteData(numbers(startCoord), numbers(endCoord), waypoints.map(numbers));
   if (!route) return res.status(500).json({ error: 'Məsafə və marşrutu hesablamaq mümkün olmadı.' });
+  // Statistikada yalnız ünvanın ilk hissəsi saxlanır, nömrəsiz
+  const short = name => String(name || '?').split(',')[0].slice(0, 60);
+  updateStats(s => {
+    const key = `${short(pickupName)} → ${short(dropoffName)}`;
+    s.routes[key] = (s.routes[key] || 0) + 1;
+    s.routes = Object.fromEntries(Object.entries(s.routes).sort((a, b) => b[1] - a[1]).slice(0, 200));
+  }).catch(err => console.warn(err.message));
   res.json({
     ...route,
     pickup: pickupName,
@@ -391,4 +422,3 @@ app.use(express.static(__dirname, { setHeaders: res => res.set('Cache-Control', 
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 app.listen(PORT, () => console.log(`Server uğurla işləyir: http://localhost:${PORT}`));
-
