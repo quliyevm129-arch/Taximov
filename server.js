@@ -43,7 +43,7 @@ app.use(['/api/paid', '/api/cron'], limit(20, 1));
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const sign = data => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
 function createToken(phone, role) {
-  const data = Buffer.from(JSON.stringify({ phone, role, exp: Date.now() + 30 * 864e5 })).toString('base64url');
+  const data = Buffer.from(JSON.stringify({ phone, role, iat: Date.now(), exp: Date.now() + 30 * 864e5 })).toString('base64url');
   return `${data}.${sign(data)}`;
 }
 function requireLogin(req, res, next) {
@@ -71,6 +71,15 @@ function checkPassword(password, stored) {
   return scrypt(password, salt) === hash;
 }
 const cleanPhone = value => String(value || '').replace(/[\s()-]/g, '');
+
+// Silinmiş və ya bloklanmış istifadəçi qiymət ala bilməz
+async function activeUser(req, res, next) {
+  if (req.user.role === 'admin') return next();
+  const user = (await loadUsers()).find(u => u.phone === req.user.phone);
+  // şifrə dəyişibsə köhnə sessiya bağlanır
+  if (user && !user.blocked && !(user.passwordChanged > (req.user.iat || 0))) return next();
+  res.status(401).json({ error: 'Hesab aktiv deyil.' });
+}
 
 /* ---------- Saxlama ---------- */
 function readLocal() {
@@ -144,7 +153,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 14, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 15, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -156,15 +165,14 @@ app.post('/api/signup', async (req, res) => {
   if (phone === adminPhone()) return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
   if (req.body?.consent !== true) return res.status(400).json({ error: 'Davam etmək üçün məxfilik siyasətinə razılıq verin.' });
   try {
-    const status = await inQueue(async () => {
-      const users = await loadUsers();
-      if (users.some(u => u.phone === phone)) return 'duplicate';
-      users.push({ phone, password: hashPassword(password), consent: new Date().toISOString(), date: new Date().toISOString() });
-      return (await saveUsers(users)) ? 'ok' : 'failed';
+    let duplicate = false;
+    await updateUsers(users => {
+      duplicate = users.some(u => u.phone === phone);
+      const now = new Date().toISOString();
+      return duplicate ? users : [...users, { phone, password: hashPassword(password), consent: now, date: now }];
     });
-    if (status === 'duplicate') return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
-    if (status === 'ok') notify(`Yeni qeydiyyat: ${phone}`);
-    if (status === 'failed') return res.status(500).json({ error: 'Məlumatı yadda saxlamaq mümkün olmadı.' });
+    if (duplicate) return res.status(400).json({ error: 'Bu nömrə artıq qeydiyyatdan keçib! Zəhmət olmasa daxil olun.' });
+    notify(`Yeni qeydiyyat: ${phone}`);
     res.json({ success: true, message: 'Qeydiyyat uğurla tamamlandı!', token: createToken(phone) });
   } catch (err) {
     console.error(err.message);
@@ -225,7 +233,7 @@ app.patch('/api/admin/users', requireLogin, requireAdmin, (req, res) => {
   if (password !== undefined && String(password).length < 8) return res.status(400).json({ error: 'Şifrə ən azı 8 simvoldan ibarət olmalıdır!' });
   done(res, updateUsers(users => users.map(u => u.phone !== phone ? u : {
     ...u,
-    ...(password !== undefined && { password: hashPassword(String(password)) }),
+    ...(password !== undefined && { password: hashPassword(String(password)), passwordChanged: Date.now() }),
     ...(typeof blocked === 'boolean' && { blocked })
   })).then(() => {
     // Şifrənin özü heç vaxt göndərilmir
@@ -338,12 +346,12 @@ const updateStats = change => inQueue(async () => {
   fs.writeFileSync(STATS_FILE, JSON.stringify(stats), 'utf8');
   if (hasBackup()) await backup(['SET', 'taximov:stats', JSON.stringify(stats)]);
 });
-app.post('/api/click', requireLogin, (req, res) => {
+app.post('/api/click', requireLogin, activeUser, (req, res) => {
   const name = String(req.body?.app);
   if (!['yandex', 'uber', 'birtaxi'].includes(name)) return res.status(400).json({ error: 'Naməlum tətbiq.' });
   done(res, updateStats(s => { s.clicks[name] = (s.clicks[name] || 0) + 1; }), 'OK');
 });
-app.post('/api/feedback', requireLogin, (req, res) => {
+app.post('/api/feedback', requireLogin, activeUser, (req, res) => {
   const text = String(req.body?.text || '').trim().slice(0, 500);
   const stars = Number(req.body?.stars);
   if (![1, 2, 3, 4, 5].includes(stars)) return res.status(400).json({ error: 'Ulduz seçin.' });
@@ -369,7 +377,7 @@ app.get('/api/cron', async (req, res) => {
   if (!process.env.CRON_KEY || req.query.key !== process.env.CRON_KEY) return res.status(401).json({ error: 'İcazəsiz giriş' });
   res.json({ success: true, message: await runReport(req.query.force === '1') });
 });
-app.post('/api/paid', requireLogin, (req, res) => {
+app.post('/api/paid', requireLogin, activeUser, (req, res) => {
   const paid = Number(req.body?.paid), estimate = Number(req.body?.estimate);
   if (!(paid > 0 && paid < 100000 && estimate > 0 && estimate < 100000)) return res.status(400).json({ error: 'Məbləği düzgün yazın.' });
   done(res, updateStats(s => { s.paid = [{ paid, estimate }, ...(s.paid || [])].slice(0, 200); }), 'Təşəkkür edirik!');
@@ -449,14 +457,6 @@ function calculateTaxiPrices(distanceKm, tripDurationMinutes, t = DEFAULTS) {
   const meter = Math.max(t.min, t.open + dist * t.km + trafficCost);
   const service = (name, fee) => ({ name, fee, price: (meter + fee).toFixed(2), tripDuration: tripTime });
   return { yandex: service('Yandex Go', t.yandexFee), uber: service('Uber', t.uberFee), birtaxi: service('BiTaksi', t.biFee) };
-}
-
-// Silinmiş və ya bloklanmış istifadəçi qiymət ala bilməz
-async function activeUser(req, res, next) {
-  if (req.user.role === 'admin') return next();
-  const user = (await loadUsers()).find(u => u.phone === req.user.phone);
-  if (user && !user.blocked) return next();
-  res.status(401).json({ error: 'Hesab aktiv deyil.' });
 }
 
 app.post('/api/compare', requireLogin, activeUser, async (req, res) => {

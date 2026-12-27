@@ -147,7 +147,7 @@
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
-  <small>Versiya 14</small>
+  <small>Versiya 15</small>
 </main>
 <div id="picker" hidden><input id="pickSearch" placeholder="Ünvan axtar" autocomplete="off"><div class="list" id="pickList"></div><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
@@ -230,7 +230,7 @@ for (const [az, ...other] of [
   ['Şifrə yanlışdır.','Şifre yanlış.','Wrong password.'], ['Əməliyyat alınmadı.','İşlem başarısız.','The action failed.']
 ]) DICT[az] = other;
 const t = (text, ...args) => args.reduce((out, value, i) => out.replace(`{${i}}`, value), DICT[text]?.[lang === 'tr' ? 0 : lang === 'en' ? 1 : 9] || text);
-const CONTACT = 'quliyevm129@gmail.com'; // əlaqə e-poçtunuzu bura yazın
+const CONTACT = ''; // əlaqə e-poçtunuzu bura yazın
 const POLICY = {
   az: ['Toplanan məlumat: telefon nömrəsi, şifrənin hash-i, qeydiyyat, razılıq və giriş tarixi, rəyləriniz (nömrə ilə). Nömrəsiz statistika: axtarılan marşrutlar, basılan tətbiq, ödənilən məbləğ.',
     'Ötürmə: mövqe və ünvanlar Photon, OpenStreetMap, OSRM və Google Maps-ə gedir. Məlumat Render və Upstash serverlərində saxlanır. Nömrə, rəy və ehtiyat siyahısı administratorun Telegram hesabına göndərilir. Bu xidmətlər Türkiyədən kənarda ola bilər.',
@@ -263,7 +263,8 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
   const headers = { 'Content-Type': 'application/json' };
   const token = store.get('taximovToken');
   if (token) headers.Authorization = 'Bearer ' + token;
-  const slow = setTimeout(() => say('Server oyanır, təxminən 1 dəqiqə gözləyin…'), 4000);
+  let waited = false;
+  const slow = setTimeout(() => { waited = true; say('Server oyanır, təxminən 1 dəqiqə gözləyin…'); }, 4000);
   try {
     let res;
     try {
@@ -273,7 +274,8 @@ async function api(path, body, method = body ? 'POST' : 'GET') {
     if (res.status === 401 && token) logout();
     if (!res.ok || data === null || data.error) throw new Error(data?.error || t('Server xətası ({0})', res.status));
     if (Array.isArray(data)) data.storage = res.headers?.get('X-Storage');
-    say(data.success ? data.message : '', data.success ? 'success' : '');
+    if (data.success) say(data.message, 'success');
+    else if (waited) say('');
     return data;
   } finally { clearTimeout(slow); }
 }
@@ -289,7 +291,7 @@ function onClick(id, action) {
 
 /* ---------- Xəritə və ünvanlar ---------- */
 function showMap() {
-  const points = [picked.from, ...picked.to].filter(Boolean).map(p => `${p.lat},${p.lon}`);
+  const points = (picked.from ? [picked.from, ...picked.to] : picked.to.slice(-1)).filter(Boolean).map(p => `${p.lat},${p.lon}`);
   let url = 'https://maps.google.com/maps?output=embed&';
   if (points.length < 2) url += `q=${points[0] || 'Istanbul'}&z=${points.length ? 15 : 11}`;
   else url += `saddr=${points[0]}&daddr=${points.slice(1).join('+to:')}`;
@@ -307,6 +309,7 @@ function autocomplete(input, list, choose) {
     choose(null);
     if (input.id !== 'pickSearch') clearResults();
     list.replaceChildren();
+    say('');
     clearTimeout(timer);
     if (query.length < 2) return;
     timer = setTimeout(async () => {
@@ -345,7 +348,7 @@ function locate(auto) {
   const mine = session;
   navigator.geolocation.getCurrentPosition(async ({ coords }) => {
     if (mine !== session || (auto && $('from').value)) return;
-    const place = { lat: coords.latitude, lon: coords.longitude, name: 'Mövqeyim' };
+    const place = { lat: coords.latitude, lon: coords.longitude, name: t('Mövqeyim') };
     picked.from = place;
     $('from').value = place.name;
     clearResults();
@@ -443,7 +446,7 @@ onClick('compare', async () => {
     card.href = links[key];
     card.target = '_blank';
     card.rel = 'noopener';
-    card.onclick = () => { api('/api/click', { app: key }).catch(() => {}); navigator.clipboard?.writeText(text).catch(() => {}); };
+    card.onclick = () => { fetch(API_BASE + '/api/click', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.get('taximovToken') }, body: JSON.stringify({ app: key }) }).catch(() => {}); navigator.clipboard?.writeText(text).catch(() => {}); };
     const info = el('div');
     info.append(el('b', service.name), el('small', service.fee ? t('{0} TL xidmət haqqı daxil', service.fee) : 'Xidmət haqqı məlum deyil'));
     if (key === 'birtaxi') info.append(el('small', 'Ünvan kopyalanır, tətbiqdə yapışdırın'));
@@ -460,7 +463,7 @@ onClick('compare', async () => {
     $('results').append(el('p', t('Qiymətə {0} ₺ körpü haqqı daxildir. Avrasya tuneli ilə gedilsə, körpü əvəzinə {1} ₺ tutulur (gecə 00–05 yarı qiymət).', toll, tolls.tunnel)));
   }
   const share = el('a', 'WhatsApp-da paylaş', 'go');
-  share.href = 'https://wa.me/?text=' + encodeURIComponent(`Taximov: ${route.map(p => p.name).join(' → ')}\n${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)} ₺-dən`);
+  share.href = 'https://wa.me/?text=' + encodeURIComponent('Taximov: ' + t('{0}: {1} km, təxminən {2} ₺', route.map(p => p.name).join(' → '), data.distanceKm, Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)));
   share.target = '_blank';
   share.rel = 'noopener';
   $('results').append(share);
@@ -468,7 +471,7 @@ onClick('compare', async () => {
   paid.type = 'number';
   paid.placeholder = t('Gedişdən sonra: ödədiyiniz məbləğ (₺)');
   paid.oninput = () => {
-    const expected = Number(data.services.yandex.price) - data.services.yandex.fee;
+    const expected = Number(data.services.yandex.price) - data.services.yandex.fee + toll;
     const diff = Math.round(Number(paid.value) - expected);
     verdict.textContent = paid.value ? t(`Taksimetr təxmindən {0} ₺ ${diff > 0 ? 'çox' : 'az'}dır (xidmət və yol haqqı nəzərə alınmayıb).`, Math.abs(diff)) : '';
   };
