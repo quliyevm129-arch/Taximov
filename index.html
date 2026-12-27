@@ -57,11 +57,15 @@
   td button{padding:6px;margin:2px}
   #picker{position:fixed;inset:0;z-index:2000;background:var(--bg);display:flex;flex-direction:column;padding:12px}
   #pmap{flex:1}
-  #pin{position:absolute;left:50%;top:45%;z-index:1000;transform:translate(-50%,-100%);font-size:36px}
+  #pin{position:absolute;left:50%;top:50%;z-index:1000;transform:translate(-50%,-100%);font-size:36px}
   .bar{height:12px;background:var(--taxi);border-radius:6px;min-width:2px}
   #lang{width:auto;float:right;padding:8px;border:2px solid #14213d;border-radius:8px;background:#fff;color:#14213d;font:600 15px sans-serif}
   #sheet{display:none}
   @media(max-width:799px){#map{height:50vh;border-radius:0}#map.small{height:22vh}#sheet{display:block;margin:-6px 0 8px}}
+  #starPick{display:flex}
+  #starPick button{background:none;color:var(--taxi);font-size:36px;padding:4px}
+  #picker input{margin:0 0 8px}
+  #pickList{max-height:30vh;overflow:auto}
   nav{display:flex;gap:8px;max-width:1000px;margin:auto;padding:12px 12px 0}
   a.ride{color:inherit;text-decoration:none;border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:8px}
   a.ride:active,a.ride:hover{border-color:var(--taxi);border-width:2px}
@@ -72,7 +76,7 @@
 </head>
 <body>
 <header><select id="lang" aria-label="Dil"><option value="az">AZ</option><option value="tr">TR</option><option value="en">EN</option></select><h1>Taximov</h1>İstanbulda taksi ilə hara gedirsiniz?</header>
-<nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabAdmin" class="plain">Admin panel</button></nav>
+<nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabReviews" class="plain">Rəylər</button><button id="tabAdmin" class="plain">Admin panel</button></nav>
 <main>
   <p id="nojs">Skript işə düşməyib. Səhifəni serverdən açın.</p>
   <p id="msg" role="status"></p>
@@ -106,16 +110,25 @@
       </section>
       <section id="results" hidden></section>
       <details><summary>Gediş tarixçəsi</summary><div id="recent"></div></details>
-      <details><summary>Rəy bildirin</summary><textarea id="review" maxlength="500"></textarea><button id="send">Göndər</button></details>
     </div>
   </div>
+
+  <section id="reviews" hidden>
+    <div id="reviewForm">
+      <h2>Rəy bildirin</h2>
+      <div id="starPick"></div>
+      <textarea id="review" maxlength="500" rows="4" placeholder="Fikrinizi yazın (istəyə görə)"></textarea>
+      <button id="send" class="alt">Göndər</button>
+    </div>
+    <div id="reviewAdmin" hidden><h2>Rəylər</h2><p id="average"></p><div class="row" id="starFilter"></div><div id="reviewList"></div></div>
+  </section>
 
   <section id="admin" hidden>
     <h2>Tarif və elan</h2>
     <div id="tariff"></div>
     <textarea id="noticeText" placeholder="İstifadəçilərə elan (boş qala bilər)"></textarea>
     <button id="saveTariff" class="alt">Tarifi yadda saxla</button>
-    <h2>Statistika və rəylər</h2>
+    <h2>Statistika</h2>
     <div id="stats"></div>
     <h2>İstifadəçilər</h2>
     <input id="filter" type="search" placeholder="Nömrə ilə axtar">
@@ -126,9 +139,9 @@
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
-  <small>Versiya 9</small>
+  <small>Versiya 10</small>
 </main>
-<div id="picker" hidden><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
+<div id="picker" hidden><input id="pickSearch" placeholder="Ünvan axtar" autocomplete="off"><div class="list" id="pickList"></div><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
 // Capacitor APK üçün canlı ünvanla əvəz edin
 const API_BASE = window.location.protocol === 'file:' ? '' : window.location.origin;
@@ -139,6 +152,8 @@ let picked = { from: null, to: [null] };
 let session = 0;
 
 const DICT = { // Azərbaycan: [Türk, İngilis]
+  'Taksi': ['Taksi', 'Taxi'], 'Rəylər': ['Yorumlar', 'Reviews'], 'Ünvan axtar': ['Adres ara', 'Search address'],
+  'Fikrinizi yazın (istəyə görə)': ['Görüşünüzü yazın (isteğe bağlı)', 'Your comment (optional)'],
   'İstanbulda taksi ilə hara gedirsiniz?': ['İstanbul’da taksiyle nereye gidiyorsunuz?', 'Where are you going in Istanbul?'],
   'Telefon nömrəsi': ['Telefon numarası', 'Phone number'], 'Şifrə (ən azı 8 simvol)': ['Şifre (en az 8 karakter)', 'Password (min. 8 characters)'],
   'Şifrəni göstər': ['Şifreyi göster', 'Show password'], 'Daxil ol': ['Giriş yap', 'Log in'], 'Qeydiyyatdan keç': ['Kayıt ol', 'Sign up'],
@@ -217,7 +232,7 @@ function autocomplete(input, list, choose) {
   input.oninput = () => {
     const query = input.value.trim(), id = ++latest;
     choose(null);
-    clearResults();
+    if (input.id !== 'pickSearch') clearResults();
     list.replaceChildren();
     clearTimeout(timer);
     if (query.length < 2) return;
@@ -228,7 +243,7 @@ function autocomplete(input, list, choose) {
         if (!places.length) say('Ünvan tapılmadı. Başqa cür yazın.', 'error');
         list.replaceChildren(...places.map(place => {
           const button = el('button', place.name);
-          button.onclick = () => { choose(place); input.value = place.name; list.replaceChildren(); showMap(); };
+          button.onclick = () => { choose(place); input.value = place.name; list.replaceChildren(); if (input.id !== 'pickSearch') showMap(); };
           return button;
         }));
       } catch (err) { say(err.message, 'error'); }
@@ -395,18 +410,22 @@ function resetTrip() {
   clearResults();
   renderStops();
 }
-function showTab(admin) {
-  $('app').hidden = admin;
-  $('admin').hidden = !admin;
-  $('tabAdmin').className = admin ? 'alt' : 'plain';
-  $('tabTaxi').className = admin ? 'plain' : 'alt';
+function showTab(name) {
+  for (const [tab, panel] of [['tabTaxi', 'app'], ['tabReviews', 'reviews'], ['tabAdmin', 'admin']]) {
+    $(panel).hidden = panel !== name;
+    $(tab).className = panel === name ? 'alt' : 'plain';
+  }
 }
 function showApp() {
   resetTrip();
   $('auth').hidden = true;
   $('logout').hidden = false;
-  $('tabs').hidden = store.get('taximovRole') !== 'admin';
-  showTab(false);
+  const isAdmin = store.get('taximovRole') === 'admin';
+  $('tabs').hidden = false;
+  $('tabAdmin').hidden = !isAdmin;
+  $('reviewForm').hidden = isAdmin;
+  $('reviewAdmin').hidden = !isAdmin;
+  showTab('app');
   showMap();
   showRecent();
   locate(true);
@@ -416,11 +435,12 @@ function showApp() {
 function logout() {
   ['taximovToken', 'taximovRole', 'taximovPhone', 'taximovRecent'].forEach(store.del);
   resetTrip();
-  for (const id of ['app', 'admin', 'tabs', 'logout', 'deleteAccount', 'notice']) $(id).hidden = true;
+  for (const id of ['app', 'admin', 'reviews', 'tabs', 'logout', 'deleteAccount', 'notice']) $(id).hidden = true;
   $('auth').hidden = false;
   $('phone').value = $('password').value = $('raw').textContent = '';
   $('table').replaceChildren();
-  users = [];
+  $('reviewList').replaceChildren();
+  users = []; reviews = [];
 }
 async function enter(path) {
   const phone = $('phone').value.trim();
@@ -531,6 +551,9 @@ $('pick').onclick = () => {
   pickMap.setView([start.lat, start.lon], 14);
   pickMap.invalidateSize();
 };
+autocomplete($('pickSearch'), $('pickList'), place => {
+  if (place && pickMap) pickMap.setView([place.lat, place.lon], 17);
+});
 $('pickNo').onclick = () => { $('picker').hidden = true; };
 $('pickOk').onclick = async () => {
   const { lat, lng } = pickMap.getCenter();
@@ -546,9 +569,37 @@ $('pickOk').onclick = async () => {
 
 /* ---------- Rəy və statistika ---------- */
 onClick('send', async () => {
-  await api('/api/feedback', { text: $('review').value });
+  await api('/api/feedback', { text: $('review').value, stars });
   $('review').value = '';
+  pickStars(0);
 });
+
+let stars = 0, reviews = [], filter = 0;
+function pickStars(value) {
+  stars = value;
+  $('starPick').replaceChildren(...[1, 2, 3, 4, 5].map(n => {
+    const button = el('button', n <= value ? '★' : '☆');
+    button.onclick = () => pickStars(n);
+    return button;
+  }));
+}
+pickStars(0);
+function showReviews() {
+  const average = reviews.reduce((sum, r) => sum + (r.stars || 0), 0) / (reviews.filter(r => r.stars).length || 1);
+  $('average').textContent = `Orta qiymət: ${average.toFixed(1)} ★, cəmi ${reviews.length} rəy`;
+  $('starFilter').replaceChildren(...[0, 5, 4, 3, 2, 1].map(n => {
+    const count = reviews.filter(r => !n || r.stars === n).length;
+    const button = el('button', `${n ? n + '★' : 'Hamısı'} (${count})`, filter === n ? 'alt' : 'plain');
+    button.onclick = () => { filter = n; showReviews(); };
+    return button;
+  }));
+  $('reviewList').replaceChildren(...[5, 4, 3, 2, 1, 0].filter(n => !filter || n === filter).flatMap(n => {
+    const group = reviews.filter(r => (r.stars || 0) === n);
+    if (!group.length) return [];
+    return [el('h3', n ? '★'.repeat(n) : 'Ulduzsuz'), ...group.map(r =>
+      el('p', `${r.phone}, ${new Date(r.date).toLocaleDateString('tr-TR')}: ${r.text || '(mətn yoxdur)'}`))];
+  }));
+}
 async function loadStats() {
   const stats = await api('/api/admin/stats');
   const chart = (title, rows) => {
@@ -562,8 +613,7 @@ async function loadStats() {
   const days = [...Array(7)].map((_, i) => new Date(Date.now() - (6 - i) * 864e5).toDateString());
   $('stats').replaceChildren(
     ...chart('Ən çox basılan tətbiq', ['yandex', 'uber', 'birtaxi'].map(k => [k, stats.clicks[k] || 0])),
-    ...chart('Son 7 günün qeydiyyatları', days.map(d => [new Date(d).toLocaleDateString('tr-TR'), users.filter(u => new Date(u.date).toDateString() === d).length])),
-    ...stats.reviews.map(r => el('p', `${r.phone}: ${r.text}`))
+    ...chart('Son 7 günün qeydiyyatları', days.map(d => [new Date(d).toLocaleDateString('tr-TR'), users.filter(u => new Date(u.date).toDateString() === d).length]))
   );
 }
 
@@ -571,7 +621,7 @@ async function loadStats() {
 $('sheet').onclick = () => $('map').classList.toggle('small');
 $('lang').value = lang;
 $('lang').onchange = () => { store.set('taximovLang', $('lang').value); location.reload(); };
-document.querySelectorAll?.('header, button, summary, small, input').forEach(node => {
+document.querySelectorAll?.('header, button, summary, small, input, textarea, h2').forEach(node => {
   if (node.placeholder) node.placeholder = t(node.placeholder);
   for (const child of node.childNodes) if (child.nodeType === 3) child.textContent = t(child.textContent.trim()) === child.textContent.trim() ? child.textContent : t(child.textContent.trim());
 });
@@ -588,8 +638,14 @@ $('forget').onclick = () => {
   for (const kind of ['Home', 'Work']) store.del(`taximov${kind}:${store.get('taximovPhone')}`);
   say('Ev və İş ünvanları silindi.', 'success');
 };
-$('tabTaxi').onclick = () => showTab(false);
-$('tabAdmin').onclick = () => { showTab(true); loadConfig().then(loadUsers).then(loadStats).catch(err => say(err.message, 'error')); };
+$('tabTaxi').onclick = () => { showTab('app'); showMap(); };
+$('tabReviews').onclick = () => {
+  showTab('reviews');
+  if (store.get('taximovRole') === 'admin') {
+    api('/api/admin/stats').then(s => { reviews = s.reviews; showReviews(); }).catch(err => say(err.message, 'error'));
+  }
+};
+$('tabAdmin').onclick = () => { showTab('admin'); loadConfig().then(loadUsers).then(loadStats).catch(err => say(err.message, 'error')); };
 $('add').onclick = () => { if (picked.to.length < 3) picked.to.push(null); clearResults(); renderStops(); };
 $('clear').onclick = () => { picked.to = [null]; clearResults(); renderStops(); showMap(); };
 $('locate').onclick = () => locate(false);

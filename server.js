@@ -140,7 +140,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 9, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 10, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -276,37 +276,57 @@ app.post('/api/click', requireLogin, (req, res) => {
 });
 app.post('/api/feedback', requireLogin, (req, res) => {
   const text = String(req.body?.text || '').trim().slice(0, 500);
-  if (!text) return res.status(400).json({ error: 'Rəyinizi yazın.' });
-  const review = { phone: req.user.phone, text, date: new Date().toISOString() };
+  const stars = Number(req.body?.stars);
+  if (![1, 2, 3, 4, 5].includes(stars)) return res.status(400).json({ error: 'Ulduz seçin.' });
+  const review = { phone: req.user.phone, stars, text, date: new Date().toISOString() };
   done(res, updateStats(s => { s.reviews = [review, ...s.reviews].slice(0, 100); }), 'Rəyiniz göndərildi.');
 });
 app.get('/api/admin/stats', requireLogin, requireAdmin, (req, res) => {
   loadStats().then(s => res.json(s)).catch(() => res.status(500).json({ error: 'Statistika oxunmadı.' }));
 });
 
-app.get('/api/search', async (req, res) => {
-  const query = String(req.query.q || '').trim();
-  if (query.length < 2) return res.json([]);
+// Türk ünvan qısaltmalarını açır, "No: 5" və Azərbaycan "ə" hərfini sadələşdirir
+function normalizeQuery(text) {
+  return text.replace(/ə/g, 'e').replace(/Ə/g, 'E')
+    .replace(/(^|\s)(mah|mh)(\.|(?=\s|,|$))/gi, '$1Mahallesi ')
+    .replace(/(^|\s)(cad|cd)(\.|(?=\s|,|$))/gi, '$1Caddesi ')
+    .replace(/(^|\s)(sok|sk)(\.|(?=\s|,|$))/gi, '$1Sokak ')
+    .replace(/(^|\s)no\s*[:.]\s*/gi, '$1')
+    .replace(/\s+/g, ' ').trim();
+}
+async function photon(query) {
   try {
     const { data } = await axios.get(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8&lang=default&lat=41.01&lon=28.98`, HTTP);
-    const results = data.features.filter(f => f.properties.countrycode === 'TR').map(({ properties: p, geometry: g }) => ({
-      name: [p.name, p.street, p.housenumber, p.district, p.city || p.state, p.country].filter(Boolean).join(', '),
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8&lang=default&lat=41.01&lon=28.98&bbox=25.6,35.8,44.8,42.2`, HTTP);
+    return data.features.filter(f => f.properties.countrycode === 'TR').map(({ properties: p, geometry: g }) => ({
+      name: [...new Set([p.name, p.street, p.housenumber, p.district, p.city || p.state].filter(Boolean))].join(', '),
       lat: g.coordinates[1],
       lon: g.coordinates[0]
     })).filter(r => r.name);
-    if (results.length) return res.json(results);
   } catch (err) {
     console.warn('Photon:', err.message);
+    return [];
   }
+}
+async function nominatim(query) {
   try {
     const { data } = await axios.get(
-      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=tr&limit=8`, HTTP);
-    res.json(data.map(d => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) })));
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=tr&limit=8&viewbox=28.0,41.6,29.95,40.75`, HTTP);
+    return data.map(d => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) }));
   } catch (err) {
     console.warn('Nominatim:', err.message);
-    res.json([]);
+    return [];
   }
+}
+app.get('/api/search', async (req, res) => {
+  const query = normalizeQuery(String(req.query.q || ''));
+  if (query.length < 2) return res.json([]);
+  let results = await photon(query);
+  if (results.length < 3) results = [...results, ...await nominatim(query)];
+  // Hələ tapılmayıbsa, bina nömrəsi olmadan yoxlanır
+  const simple = query.replace(/\b\d+[a-z]?\b(?!\.)/gi, '').replace(/[\s,]+$/, '').trim();
+  if (!results.length && simple !== query && simple.length > 1) results = await photon(simple);
+  res.json([...new Map(results.map(r => [r.name, r])).values()].slice(0, 8));
 });
 
 async function getRouteData(startCoord, endCoord, waypoints = []) {
