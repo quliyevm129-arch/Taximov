@@ -129,7 +129,7 @@
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <select id="theme" aria-label="Görünüş"><option value="">Avtomatik rejim</option><option value="light">Gündüz rejimi</option><option value="dark">Gecə rejimi</option></select>
-  <small>Versiya 18</small>
+  <small>Versiya 19</small>
 </aside>
 <nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabReviews" class="plain">Rəylər</button><button id="tabAdmin" class="plain">Admin</button><button id="tabProfile" class="plain">Profil</button></nav>
 <div id="splash">Taximov</div>
@@ -310,7 +310,15 @@ const store = {
   set: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
   del: key => { try { localStorage.removeItem(key); } catch {} }
 };
-function say(text, type = '') { $('msg').textContent = t(text); $('msg').className = type; }
+let sayTimer;
+function say(text, type = '') {
+  clearTimeout(sayTimer);
+  $('msg').textContent = t(text);
+  $('msg').className = type;
+  // uğur mesajı 3, xəta mesajı 6 saniyəyə itir; toxunanda dərhal bağlanır
+  if (type) sayTimer = setTimeout(() => say(''), type === 'success' ? 3000 : 6000);
+  $('msg').onclick = () => say('');
+}
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = t(text);
@@ -915,4 +923,3 @@ if (store.get('taximovToken')) showApp(); else renderStops();
 </script>
 </body>
 </html>
-  

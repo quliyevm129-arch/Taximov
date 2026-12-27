@@ -153,7 +153,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 18, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 19, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
