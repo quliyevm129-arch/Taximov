@@ -230,7 +230,7 @@ for (const [az, ...other] of [
   ['Şifrə yanlışdır.','Şifre yanlış.','Wrong password.'], ['Əməliyyat alınmadı.','İşlem başarısız.','The action failed.']
 ]) DICT[az] = other;
 const t = (text, ...args) => args.reduce((out, value, i) => out.replace(`{${i}}`, value), DICT[text]?.[lang === 'tr' ? 0 : lang === 'en' ? 1 : 9] || text);
-const CONTACT = ''; // əlaqə e-poçtunuzu bura yazın
+const CONTACT = 'quliyevm129@gmail.com'; // əlaqə e-poçtunuzu bura yazın
 const POLICY = {
   az: ['Toplanan məlumat: telefon nömrəsi, şifrənin hash-i, qeydiyyat, razılıq və giriş tarixi, rəyləriniz (nömrə ilə). Nömrəsiz statistika: axtarılan marşrutlar, basılan tətbiq, ödənilən məbləğ.',
     'Ötürmə: mövqe və ünvanlar Photon, OpenStreetMap, OSRM və Google Maps-ə gedir. Məlumat Render və Upstash serverlərində saxlanır. Nömrə, rəy və ehtiyat siyahısı administratorun Telegram hesabına göndərilir. Bu xidmətlər Türkiyədən kənarda ola bilər.',
