@@ -38,6 +38,7 @@ function limit(max, minutes) {
 app.use(['/api/signup', '/api/login', '/api/account'], limit(20, 15));
 app.use('/api/admin', limit(200, 15));
 app.use(['/api/search', '/api/compare', '/api/click', '/api/feedback'], limit(60, 1));
+app.use(['/api/paid', '/api/cron'], limit(20, 1));
 
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const sign = data => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
@@ -93,7 +94,10 @@ async function backup(command) {
     body: JSON.stringify(command),
     signal: AbortSignal.timeout(8000)
   });
-  if (!res.ok) throw new Error(`backup ${res.status}`);
+  if (!res.ok) {
+    alertError('Ehtiyat baza (Upstash)');
+    throw new Error(`backup ${res.status}`);
+  }
   return (await res.json()).result;
 }
 const hasBackup = () => Boolean(process.env.BACKUP_URL && process.env.BACKUP_KEY);
@@ -140,7 +144,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 12, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 13, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -172,6 +176,7 @@ app.post('/api/login', async (req, res) => {
   const password = String(req.body?.password || '');
   if (!phone || !password) return res.status(400).json({ error: EMPTY });
   if (phone === adminPhone()) {
+    if (password !== process.env.ADMIN_PASSWORD) notify('🔐 Admin nömrəsi ilə səhv şifrə yazıldı.');
     if (password !== process.env.ADMIN_PASSWORD) return res.status(400).json({ error: 'Daxil edilən nömrə və ya şifrə yanlışdır!' });
     return res.json({ success: true, message: 'Giriş uğurludur!', token: createToken(phone, 'admin'), role: 'admin' });
   }
@@ -247,9 +252,13 @@ async function loadSettings() {
     return DEFAULTS;
   }
 }
-app.get('/api/config', async (req, res) => res.json({ ...(await loadSettings()) }));
+app.get('/api/config', async (req, res) => {
+  const settings = await loadSettings();
+  const expired = settings.noticeUntil && settings.noticeUntil < istanbul().slice(0, 10);
+  res.json({ ...settings, notice: expired ? '' : settings.notice });
+});
 app.put('/api/admin/settings', requireLogin, requireAdmin, (req, res) => {
-  const settings = { notice: String(req.body?.notice || '').slice(0, 300) };
+  const settings = { notice: String(req.body?.notice || '').slice(0, 300), noticeUntil: String(req.body?.noticeUntil || '').slice(0, 10) };
   for (const key of ['open', 'km', 'min', 'yandexFee', 'uberFee', 'biFee', 'bridge', 'tunnel']) {
     const value = Number(req.body?.[key]);
     if (!(value >= 0 && value < 100000)) return res.status(400).json({ error: 'Tarif rəqəmlərini düzgün yazın.' });
@@ -270,6 +279,47 @@ function notify(text) {
   axios.post(`https://api.telegram.org/bot${token}/sendMessage`, { chat_id: chat, text }, { timeout: 8000 })
     .catch(err => console.warn('Telegram:', err.response?.status || 'qoşulmadı'));
 }
+
+// Eyni xəta üçün saatda ən çox bir bildiriş
+const alerted = new Map();
+function alertError(label) {
+  if (Date.now() - (alerted.get(label) || 0) < 36e5) return;
+  alerted.set(label, Date.now());
+  notify(`⚠️ Saytda xəta: ${label}`);
+}
+
+const istanbul = () => new Date(Date.now() + 3 * 36e5).toISOString(); // UTC+3
+async function sendBackupFile(users, reviews) {
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chat } = process.env;
+  const data = { users: users.map(({ phone, date, lastLogin, blocked }) => ({ phone, date, lastLogin, blocked })), reviews };
+  const form = new FormData();
+  form.append('chat_id', chat);
+  form.append('document', new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `taximov-${istanbul().slice(0, 10)}.json`);
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`Telegram ${res.status}`);
+}
+async function dailyReport(force) {
+  if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return 'Telegram qurulmayıb';
+  const today = istanbul().slice(0, 10);
+  if (!force && istanbul().slice(11, 13) < '21') return 'Hələ tezdir';
+  const stats = await loadStats();
+  if (!force && stats.lastDaily === today) return 'Bu gün göndərilib';
+  const users = await loadUsers();
+  const top = obj => Object.entries(obj).sort((a, b) => b[1] - a[1])[0]?.join(': ') || '-';
+  const stars = stats.reviews.map(r => r.stars).filter(Boolean);
+  notify([`📊 Taximov, ${today}`,
+    `Yeni qeydiyyat (24 saat): ${users.filter(u => Date.now() - new Date(u.date) < 864e5).length} (cəmi ${users.length})`,
+    `Bu gün qiymət axtarışı: ${stats.days?.[today] || 0}`,
+    `Ən çox basılan (cəmi): ${top(stats.clicks)}`,
+    `Orta ulduz: ${stars.length ? (stars.reduce((a, b) => a + b, 0) / stars.length).toFixed(1) : '-'}`,
+    `Ən çox axtarılan marşrut: ${top(stats.routes)}`].join('\n'));
+  const weekly = !stats.lastWeekly || Date.now() - new Date(stats.lastWeekly) > 6.5 * 864e5;
+  if (weekly) await sendBackupFile(users, stats.reviews);
+  await updateStats(s => { s.lastDaily = today; if (weekly) s.lastWeekly = new Date().toISOString(); });
+  return 'Göndərildi';
+}
+const runReport = force => dailyReport(force).catch(err => { console.warn(err.message); alertError('Gündəlik xülasə'); return 'Xəta'; });
+setInterval(() => runReport(false), 36e5).unref?.();
 
 /* ---------- Rəylər və klik statistikası ---------- */
 const STATS_FILE = path.join(__dirname, 'stats.json');
@@ -311,6 +361,16 @@ app.patch('/api/admin/feedback', requireLogin, requireAdmin, (req, res) => {
     if (review) review.reply = reply;
   }), 'Cavab göndərildi.');
 });
+// Xarici "cron" xidməti serveri oyadıb xülasəni göndərir
+app.get('/api/cron', async (req, res) => {
+  if (!process.env.CRON_KEY || req.query.key !== process.env.CRON_KEY) return res.status(401).json({ error: 'İcazəsiz giriş' });
+  res.json({ success: true, message: await runReport(req.query.force === '1') });
+});
+app.post('/api/paid', requireLogin, (req, res) => {
+  const paid = Number(req.body?.paid), estimate = Number(req.body?.estimate);
+  if (!(paid > 0 && paid < 100000 && estimate > 0 && estimate < 100000)) return res.status(400).json({ error: 'Məbləği düzgün yazın.' });
+  done(res, updateStats(s => { s.paid = [{ paid, estimate }, ...(s.paid || [])].slice(0, 200); }), 'Təşəkkür edirik!');
+});
 app.get('/api/admin/stats', requireLogin, requireAdmin, (req, res) => {
   loadStats().then(s => res.json(s)).catch(() => res.status(500).json({ error: 'Statistika oxunmadı.' }));
 });
@@ -335,6 +395,7 @@ async function photon(query) {
     })).filter(r => r.name);
   } catch (err) {
     console.warn('Photon:', err.message);
+    alertError('Ünvan axtarışı (Photon)');
     return [];
   }
 }
@@ -345,6 +406,7 @@ async function nominatim(query) {
     return data.map(d => ({ name: d.display_name, lat: Number(d.lat), lon: Number(d.lon) }));
   } catch (err) {
     console.warn('Nominatim:', err.message);
+    alertError('Ünvan axtarışı (Nominatim)');
     return [];
   }
 }
@@ -372,6 +434,7 @@ async function getRouteData(startCoord, endCoord, waypoints = []) {
     };
   } catch (err) {
     console.warn('OSRM:', err.message);
+    alertError('Marşrut hesablanması (OSRM)');
     return null;
   }
 }
@@ -406,6 +469,8 @@ app.post('/api/compare', requireLogin, activeUser, async (req, res) => {
   // Statistikada yalnız ünvanın ilk hissəsi saxlanır, nömrəsiz
   const short = name => String(name || '?').split(',')[0].slice(0, 60);
   updateStats(s => {
+    const today = istanbul().slice(0, 10);
+    s.days = Object.fromEntries(Object.entries({ ...s.days, [today]: (s.days?.[today] || 0) + 1 }).slice(-14));
     const key = `${short(pickupName)} → ${short(dropoffName)}`;
     s.routes[key] = (s.routes[key] || 0) + 1;
     s.routes = Object.fromEntries(Object.entries(s.routes).sort((a, b) => b[1] - a[1]).slice(0, 200));
@@ -423,7 +488,7 @@ app.use('/api', (req, res) => {
 });
 
 // users.json və server.js brauzerdən açılmasın
-app.use((req, res, next) => ['/', '/index.html', '/manifest.json', '/icon.svg'].includes(req.path) ? next() : res.sendStatus(404));
+app.use((req, res, next) => ['/', '/index.html', '/manifest.json', '/icon.svg', '/sw.js'].includes(req.path) ? next() : res.sendStatus(404));
 app.use(express.static(__dirname, { setHeaders: res => res.set('Cache-Control', 'no-cache') }));
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 

@@ -128,6 +128,7 @@
     <h2>Tarif və elan</h2>
     <div id="tariff"></div>
     <textarea id="noticeText" placeholder="İstifadəçilərə elan (boş qala bilər)"></textarea>
+    <label>Elanın son günü<input type="date" id="noticeUntil"></label>
     <button id="saveTariff" class="alt">Tarifi yadda saxla</button>
     <h2>Statistika</h2>
     <div id="stats"></div>
@@ -137,10 +138,11 @@
     <div class="scroll" id="table"></div>
     <details><summary>Xam JSON</summary><div class="scroll"><pre id="raw"></pre></div></details>
   </section>
+  <a id="invite" class="go" target="_blank" rel="noopener">Dostunu dəvət et (WhatsApp)</a>
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <small>Mövqeyiniz və ünvanlar marşrut üçün xəritə xidmətlərinə göndərilir.</small>
-  <small>Versiya 12</small>
+  <small>Versiya 13</small>
 </main>
 <div id="picker" hidden><input id="pickSearch" placeholder="Ünvan axtar" autocomplete="off"><div class="list" id="pickList"></div><div id="pmap"></div><span id="pin">📍</span><button id="pickOk" class="alt">Bu nöqtəni seç</button><button id="pickNo" class="plain">Ləğv et</button></div>
 <script>
@@ -400,7 +402,15 @@ onClick('compare', async () => {
     const diff = Math.round(Number(paid.value) - expected);
     verdict.textContent = paid.value ? `Taksimetr təxmindən ${Math.abs(diff)} ₺ ${diff > 0 ? 'çox' : 'az'}dır (xidmət və yol haqqı nəzərə alınmayıb).` : '';
   };
-  $('results').append(paid, verdict);
+  const report = el('button', 'Ödədiyim qiyməti göndər', 'plain');
+  report.onclick = async () => {
+    try {
+      await api('/api/paid', { paid: paid.value, estimate: Math.round(+data.services.yandex.price - data.services.yandex.fee + toll) });
+    } catch (err) { say(err.message, 'error'); }
+  };
+  $('results').append(paid, verdict, report);
+  store.set('taximovLast:' + store.get('taximovPhone'),
+    `${route.map(p => p.name).join(' → ')}: ${data.distanceKm} km, təxminən ${Math.round(Math.min(...Object.values(data.services).map(s => s.price)) + toll)} ₺`);
 });
 
 /* ---------- Giriş, admin, çıxış ---------- */
@@ -508,6 +518,7 @@ async function loadConfig() {
   $('notice').textContent = config.notice || '';
   $('notice').hidden = !config.notice;
   $('noticeText').value = config.notice || '';
+  $('noticeUntil').value = config.noticeUntil || '';
   $('tariff').replaceChildren(...Object.entries(FIELDS).map(([key, label]) => {
     const wrap = el('label', label), input = el('input');
     input.type = 'number';
@@ -520,7 +531,7 @@ async function loadConfig() {
 }
 onClick('saveTariff', async () => {
   const body = Object.fromEntries(Object.keys(FIELDS).map(key => [key, $('t_' + key).value]));
-  await api('/api/admin/settings', { ...body, notice: $('noticeText').value }, 'PUT');
+  await api('/api/admin/settings', { ...body, notice: $('noticeText').value, noticeUntil: $('noticeUntil').value }, 'PUT');
 });
 $('csv').onclick = () => {
   const rows = users.map(u => `="${u.phone.replace(/[^\d+]/g, '')}";${u.date || ''};${u.blocked ? 'bloklu' : 'aktiv'}`);
@@ -644,6 +655,9 @@ async function loadStats() {
   const days = [...Array(7)].map((_, i) => new Date(Date.now() - (6 - i) * 864e5).toDateString());
   $('stats').replaceChildren(
     ...chart('Ən çox axtarılan marşrutlar', Object.entries(stats.routes).sort((a, b) => b[1] - a[1]).slice(0, 10)),
+    el('p', stats.paid?.length
+      ? `İstifadəçilərin ödədiyi təxmindən orta hesabla ${Math.round(stats.paid.reduce((sum, p) => sum + p.paid - p.estimate, 0) / stats.paid.length)} ₺ fərqlidir (${stats.paid.length} cavab).`
+      : 'Ödənilən qiymət barədə hələ cavab yoxdur.'),
     ...chart('Ən çox basılan tətbiq', ['yandex', 'uber', 'birtaxi'].map(k => [k, stats.clicks[k] || 0])),
     ...chart('Son 7 günün qeydiyyatları', days.map(d => [new Date(d).toLocaleDateString('tr-TR'), users.filter(u => new Date(u.date).toDateString() === d).length]))
   );
@@ -690,6 +704,15 @@ for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === '
 autocomplete($('from'), $('fromList'), value => { picked.from = value; });
 
 $('nojs').remove();
+$('invite').href = 'https://wa.me/?text=' + encodeURIComponent('Taximov ilə İstanbulda taksi qiymətinə bax: ' + API_BASE);
+// Zəif internet: səhifə keşdən açılır, son hesablanan qiymət göstərilir
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+function showOffline() {
+  const last = store.get('taximovLast:' + store.get('taximovPhone'));
+  say('İnternet yoxdur.' + (last ? ` Son hesablama: ${last}` : ''), 'error');
+}
+window.addEventListener?.('offline', showOffline);
+if (navigator.onLine === false) showOffline();
 if (location.protocol === 'file:') say(FILE_WARNING, 'error');
 if (store.get('taximovToken')) showApp(); else renderStops();
 </script>
