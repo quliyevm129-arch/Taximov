@@ -41,7 +41,7 @@
   #menu .go{display:block;margin-top:10px;text-align:center}
   #tabs{display:block}
   #tabs button.alt{background:#14213d;color:#fff}
-  body:not(.in) #history{display:none}
+  body:not(.in) #history,body:not(.in) #passwordBox{display:none}
   #map{width:100%;height:40vh;border:0}
   body.taxi main{max-width:none;padding:0}
   body.taxi #map{position:fixed;left:0;top:calc(56px + env(safe-area-inset-top));height:calc(100% - 300px)}
@@ -123,13 +123,19 @@
 <header><h1><svg viewBox="0 0 20 20"><path d="M0 0h10v10H0zM10 10h10v10H10z"/></svg>Taximov</h1><button id="menuBtn" aria-label="Menyu"></button></header>
 <aside id="menu" hidden>
   <details id="history"><summary>Gediş tarixçəsi</summary><div id="recent"></div></details>
+  <details id="passwordBox"><summary>Şifrəni dəyiş</summary>
+    <input id="oldPassword" type="password" placeholder="Cari şifrə" autocomplete="current-password">
+    <input id="newPassword" type="password" placeholder="Yeni şifrə (ən azı 8 simvol)" autocomplete="new-password">
+    <input id="repeatPassword" type="password" placeholder="Yeni şifrəni təkrar yazın" autocomplete="new-password">
+    <button id="changePassword" class="alt">Yadda saxla</button>
+  </details>
   <select id="lang" aria-label="Dil"><option value="az">Azərbaycanca</option><option value="tr">Türkçe</option><option value="en">English</option></select>
   <button type="button" id="privacyOpen" class="plain">Məxfilik siyasəti</button>
   <a id="invite" class="go" target="_blank" rel="noopener">Dostunu dəvət et (WhatsApp)</a>
   <button id="logout" class="plain" hidden>Çıxış</button>
   <button id="deleteAccount" class="plain" hidden>Hesabı sil</button>
   <select id="theme" aria-label="Görünüş"><option value="">Avtomatik rejim</option><option value="light">Gündüz rejimi</option><option value="dark">Gecə rejimi</option></select>
-  <small>Versiya 19</small>
+  <small>Versiya 20</small>
 </aside>
 <nav id="tabs" hidden><button id="tabTaxi" class="alt">Taksi</button><button id="tabReviews" class="plain">Rəylər</button><button id="tabAdmin" class="plain">Admin</button><button id="tabProfile" class="plain">Profil</button></nav>
 <div id="splash">Taximov</div>
@@ -235,6 +241,11 @@ const DICT = { // Azərbaycan: [Türk, İngilis]
 let lang = 'az';
 try { lang = localStorage.getItem('taximovLang') || 'az'; } catch {}
 for (const [az, ...other] of [
+  ['Şifrəni dəyiş','Şifreyi değiştir','Change password'], ['Cari şifrə','Mevcut şifre','Current password'],
+  ['Yeni şifrə (ən azı 8 simvol)','Yeni şifre (en az 8 karakter)','New password (min. 8 characters)'],
+  ['Yeni şifrəni təkrar yazın','Yeni şifreyi tekrar yazın','Repeat the new password'], ['Yadda saxla','Kaydet','Save'],
+  ['Yeni şifrələr eyni deyil.','Yeni şifreler aynı değil.','The new passwords do not match.'],
+  ['Şifrəniz dəyişdirildi.','Şifreniz değiştirildi.','Your password has been changed.'],
   ['Taksiyə minməzdən əvvəl qiyməti bilin','Taksiye binmeden fiyatı öğrenin','Know the fare before you ride'], ['Qeydiyyat','Kayıt','Sign up'], ['Profil','Profil','Profile'],
   ['Avtomatik rejim','Otomatik mod','Auto theme'], ['Gündüz rejimi','Gündüz modu','Light theme'], ['Gecə rejimi','Gece modu','Dark theme'],
   ['Hələ gediş yoxdur.','Henüz yolculuk yok.','No trips yet.'], ['Hələ rəy yazmamısınız.','Henüz yorum yazmadınız.','You have not written a review yet.'],
@@ -593,6 +604,7 @@ function showApp() {
   $('tabs').hidden = false;
   $('tabAdmin').hidden = !isAdmin;
   $('reviewForm').hidden = isAdmin;
+  $('passwordBox').hidden = isAdmin;
   $('reviewAdmin').hidden = !isAdmin;
   showTab('app');
   showMap();
@@ -602,6 +614,8 @@ function showApp() {
   $('deleteAccount').hidden = store.get('taximovRole') === 'admin';
 }
 function logout() {
+  for (const id of ['oldPassword', 'newPassword', 'repeatPassword']) $(id).value = '';
+  $('passwordBox').open = false;
   document.body?.classList.remove('taxi', 'in');
   $('menu').hidden = true;
   ['taximovToken', 'taximovRole', 'taximovPhone', 'taximovRecent'].forEach(store.del);
@@ -834,7 +848,7 @@ async function loadStats() {
 /* ---------- Dil və panel ---------- */
 $('sheet').onclick = () => $('panel').classList.toggle('min');
 $('menuBtn').onclick = () => { $('menu').hidden = !$('menu').hidden; };
-$('menu').onclick = e => { if (e.target.closest('button, a')) $('menu').hidden = true; };
+$('menu').onclick = e => { if (e.target.closest('button:not(#changePassword), a')) $('menu').hidden = true; };
 $('lang').value = lang;
 $('lang').onchange = () => { store.set('taximovLang', $('lang').value); location.reload(); };
 document.querySelectorAll?.('header, button, summary, small, input, textarea, h2, span, a, option').forEach(node => {
@@ -878,6 +892,16 @@ function setMode(mode) {
   $('modeLogin').className = mode === 'login' ? 'on' : '';
   $('modeSignup').className = mode === 'signup' ? 'on' : '';
 }
+onClick('changePassword', async () => {
+  const oldPassword = $('oldPassword').value, newPassword = $('newPassword').value;
+  if (newPassword.length < 8) return say('Şifrə ən azı 8 simvoldan ibarət olmalıdır!', 'error');
+  if (newPassword !== $('repeatPassword').value) return say('Yeni şifrələr eyni deyil.', 'error');
+  const data = await api('/api/account', { oldPassword, newPassword }, 'PATCH');
+  store.set('taximovToken', data.token);
+  for (const id of ['oldPassword', 'newPassword', 'repeatPassword']) $(id).value = '';
+  $('passwordBox').open = false;
+  $('menu').hidden = true;
+});
 $('modeLogin').onclick = () => setMode('login');
 $('modeSignup').onclick = () => setMode('signup');
 for (const id of ['phone', 'password']) $(id).onkeydown = e => { if (e.key === 'Enter') $(authMode).click(); };

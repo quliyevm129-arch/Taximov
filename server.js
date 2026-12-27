@@ -153,7 +153,7 @@ function inQueue(task) {
 
 /* ---------- Route-lar ---------- */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'taximov', version: 19, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'taximov', version: 20, adminReady: Boolean(process.env.ADMIN_PHONE && process.env.ADMIN_PASSWORD), backupReady: hasBackup(), timestamp: new Date().toISOString() });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -458,6 +458,25 @@ function calculateTaxiPrices(distanceKm, tripDurationMinutes, t = DEFAULTS) {
   const service = (name, fee) => ({ name, fee, price: (meter + fee).toFixed(2), tripDuration: tripTime });
   return { yandex: service('Yandex Go', t.yandexFee), uber: service('Uber', t.uberFee), birtaxi: service('BiTaksi', t.biFee) };
 }
+
+// İstifadəçi öz şifrəsini dəyişir: digər cihazlardakı girişlər bağlanır
+app.patch('/api/account', requireLogin, activeUser, async (req, res) => {
+  if (req.user.role === 'admin') return res.status(400).json({ error: 'Admin şifrəsi Render-də dəyişdirilir.' });
+  const oldPassword = String(req.body?.oldPassword || '');
+  const newPassword = String(req.body?.newPassword || '');
+  if (newPassword.length < 8) return res.status(400).json({ error: 'Şifrə ən azı 8 simvoldan ibarət olmalıdır!' });
+  try {
+    const user = (await loadUsers()).find(u => u.phone === req.user.phone);
+    if (!user || !checkPassword(oldPassword, user.password)) return res.status(400).json({ error: 'Şifrə yanlışdır.' });
+    await updateUsers(users => users.map(u => u.phone !== user.phone ? u
+      : { ...u, password: hashPassword(newPassword), passwordChanged: Date.now() }));
+    notify(`İstifadəçi şifrəsini dəyişdi: ${user.phone}`);
+    res.json({ success: true, message: 'Şifrəniz dəyişdirildi.', token: createToken(user.phone) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ error: 'Əməliyyat alınmadı.' });
+  }
+});
 
 app.post('/api/compare', requireLogin, activeUser, async (req, res) => {
   const { startCoord, endCoord, pickupName, dropoffName } = req.body || {};
